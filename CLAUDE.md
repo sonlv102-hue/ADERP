@@ -89,6 +89,8 @@ Các rule chi tiết nằm trong `.claude/rules/`. Không import toàn bộ rule
 - **AR/AP**: Mọi màn công nợ phải thu/trả phải dùng `ArApLedgerService` — không tự query invoice/purchase_invoice riêng. Opening balance không phải doanh thu/chi phí. Xem `docs/AR_AP_LOGIC.md`.
 - **Tài khoản kế toán**: Không hardcode TK trong services. Dùng `AccountingSettings::get('key', 'fallback')` cho TK hệ thống; `product->revenue_account_code`, `customer->getReceivableAccount()`, `supplier->getPayableAccount()` cho TK per-entity. Xem `.claude/rules/project-state.md` mục "TK hệ thống".
 - **JournalEntry FSM**: draft → posted → reversed → voided (terminal); draft → (hard delete). Bút toán auto đã posted không sửa trực tiếp — dùng `AccountingService::unpost()` trước, hoặc reverse. Bút toán đã voided không thể restore.
+- **RBAC — quyền chức năng mới cấp cho admin (Owner chấp thuận lâu dài, 2026-11-30)**: mọi quyền chức năng mới được cấp cho vai trò quản trị `admin` + `super_admin` qua `AdminFeaturePermissionSeeder` (thêm mã/tiền tố quyền vào `PATTERNS`, chạy `db:seed --class=AdminFeaturePermissionSeeder --force` khi deploy). Không cần hỏi lại Owner. **Không** tự cấp quyền cho vai trò khác (kế toán, thủ kho…) — Owner tự cấp qua Quản trị → Vai trò & quyền.
+- **Phiếu kho có bút toán ĐÃ GHI SỔ**: thu hồi/hủy/sửa ngày phải đi qua `VoucherJournalPostingService::guardReversal()` (khóa phiếu + bút toán, kiểm tra `accounting.journals.post` + `accounting.manage` trong cùng transaction).
 - **JournalEntry void rule**: JE nháp → hard delete; JE posted → void; JE reversed → void cả cặp trong 1 transaction; kỳ khóa → block.
 
 ---

@@ -911,13 +911,10 @@ class StockExitController extends Controller
     /** Thu hồi phiếu xuất đã xác nhận về nháp để sửa (chỉ mục đích không gắn đơn bán / dự án). */
     public function recall(StockExit $stockExit): RedirectResponse
     {
-        // Thu hồi đảo bút toán ĐÃ GHI SỔ → cần cùng mức quyền với ghi sổ
-        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_exit', $stockExit->id)) {
-            return back()->with('error', $blocked);
-        }
-
+        // Thu hồi đảo bút toán ĐÃ GHI SỔ → cần cùng mức quyền với ghi sổ (kiểm tra trong transaction có khóa)
         try {
-            $this->stockService->recallExit($stockExit);
+            VoucherJournalPostingService::guardReversal(auth()->user(), 'stock_exit', StockExit::class, $stockExit->id,
+                fn () => $this->stockService->recallExit($stockExit->refresh()));
         } catch (\RuntimeException|\InvalidArgumentException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -951,12 +948,9 @@ class StockExitController extends Controller
 
     public function cancel(StockExit $stockExit): RedirectResponse
     {
-        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_exit', $stockExit->id)) {
-            return back()->with('error', $blocked);
-        }
-
         try {
-            $this->stockService->cancelExit($stockExit);
+            VoucherJournalPostingService::guardReversal(auth()->user(), 'stock_exit', StockExit::class, $stockExit->id,
+                fn () => $this->stockService->cancelExit($stockExit->refresh()));
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -971,12 +965,9 @@ class StockExitController extends Controller
             'reason'   => ['required', 'string', 'max:255'],
         ]);
 
-        if ($blocked = VoucherJournalPostingService::reverseBlockedReason($request->user(), 'stock_exit', $stockExit->id)) {
-            return back()->with('error', $blocked);
-        }
-
         try {
-            $service->updateExitDate($stockExit, $data['new_date'], $data['reason'], $request->user());
+            VoucherJournalPostingService::guardReversal($request->user(), 'stock_exit', StockExit::class, $stockExit->id,
+                fn () => $service->updateExitDate($stockExit->refresh(), $data['new_date'], $data['reason'], $request->user()));
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }

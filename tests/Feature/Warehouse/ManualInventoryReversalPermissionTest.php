@@ -10,6 +10,9 @@ use App\Models\StockEntry;
 use App\Models\StockExit;
 use App\Models\StockMovement;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -105,5 +108,58 @@ class ManualInventoryReversalPermissionTest extends ManualInventoryTestCase
         $this->assertSame(StockEntryStatus::Draft, $e1->fresh()->status);
         $this->post(route('warehouse.stock-entries.cancel', $e2))->assertSessionHas('success');
         $this->assertSame(StockEntryStatus::Cancelled, $e2->fresh()->status);
+    }
+
+    /**
+     * Mô phỏng thao tác đồng thời: bút toán còn NHÁP lúc request bắt đầu, kế toán ghi sổ xong đúng lúc
+     * phiếu được khóa → kiểm tra quyền phải đọc lại trạng thái SAU khi khóa và từ chối, không đảo sổ.
+     */
+    public function test_posting_that_lands_just_before_the_lock_is_still_enforced(): void
+    {
+        $this->post(route('warehouse.stock-entries.manual.store'), $this->entryPayload(['code' => 'NK-MIT0', 'confirm' => true]));
+        $this->post(route('warehouse.stock-exits.store'), $this->exitPayload(['confirm' => true]))->assertSessionHasNoErrors();
+        $x = StockExit::where('code', 'XK-MIT1')->firstOrFail();
+        $je = JournalEntry::where('reference_type', 'stock_exit')->where('reference_id', $x->id)->firstOrFail();
+        $this->assertSame('draft', $je->status);
+        $this->actAsWarehouseOnly();
+        $before = $this->snapshot(); // cập nhật giả lập nằm trong cùng transaction nên cũng bị rollback
+
+        $flipped = false;
+        $levels = [];
+        Event::listen(QueryExecuted::class, function (QueryExecuted $q) use (&$flipped, &$levels, $je) {
+            if (! $flipped && str_contains($q->sql, '"stock_exits"."id" = ?')) {   // khóa phiếu trong guardReversal
+                $flipped = true;
+                DB::table('journal_entries')->where('id', $je->id)->update(['status' => 'posted']); // "kế toán vừa ghi sổ"
+            }
+            if (str_contains($q->sql, 'from "journal_entries"') && str_contains($q->sql, 'reference_type')) {
+                $levels[] = DB::transactionLevel();
+            }
+        });
+
+        $this->post(route('warehouse.stock-exits.cancel', $x))->assertSessionHas('error');
+
+        $this->assertTrue($flipped);
+        $this->assertGreaterThanOrEqual(1, $levels[0] ?? 0, 'Kiểm tra bút toán phải chạy bên trong transaction');
+        $this->assertSame(StockExitStatus::Confirmed, $x->fresh()->status);
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    /** Chiều ngược lại: màn kế toán giữ bản bút toán nháp cũ trong khi phiếu vừa bị thu hồi/hủy → không ghi sổ lại. */
+    public function test_mark_posted_rereads_status_under_lock_and_refuses_stale_draft(): void
+    {
+        $this->post(route('warehouse.stock-entries.manual.store'), $this->entryPayload(['code' => 'NK-MIT0', 'confirm' => true]));
+        $this->post(route('warehouse.stock-exits.store'), $this->exitPayload(['confirm' => true]));
+        $x = StockExit::where('code', 'XK-MIT1')->firstOrFail();
+        $stale = JournalEntry::where('reference_type', 'stock_exit')->where('reference_id', $x->id)->firstOrFail();
+
+        DB::table('journal_entries')->where('id', $stale->id)->update(['status' => 'voided']); // thu hồi/hủy vừa commit
+
+        try {
+            app(\App\Services\AccountingService::class)->markPosted($stale);
+            $this->fail('Không được ghi sổ bút toán đã đổi trạng thái.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Nháp', $e->getMessage());
+        }
+        $this->assertSame('voided', DB::table('journal_entries')->where('id', $stale->id)->value('status'));
     }
 }

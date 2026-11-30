@@ -147,7 +147,17 @@ class AccountingService
     /** Duyệt bút toán nháp → posted */
     public function markPosted(JournalEntry $entry): void
     {
-        if ($entry->status !== 'draft') {
+        DB::transaction(fn () => $this->markPostedLocked($entry));
+    }
+
+    /**
+     * Khóa dòng bút toán + đọc lại trạng thái trong DB: thu hồi/hủy phiếu kho (VoucherJournalPostingService::guardReversal)
+     * có thể vừa xóa/hủy bút toán nháp này — không được "ghi sổ" lại bản cũ đang nằm trong bộ nhớ.
+     */
+    private function markPostedLocked(JournalEntry $entry): void
+    {
+        $current = JournalEntry::whereKey($entry->id)->lockForUpdate()->value('status');
+        if ($entry->status !== 'draft' || $current !== 'draft') {
             throw new \RuntimeException('Chỉ có thể duyệt bút toán đang ở trạng thái Nháp.');
         }
         $this->checkPeriodOpen(Carbon::parse($entry->entry_date));

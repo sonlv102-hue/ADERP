@@ -541,12 +541,9 @@ class StockEntryController extends Controller
 
     public function cancel(StockEntry $stockEntry): RedirectResponse
     {
-        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_entry', $stockEntry->id)) {
-            return back()->with('error', $blocked);
-        }
-
         try {
-            $this->stockService->cancelEntry($stockEntry);
+            VoucherJournalPostingService::guardReversal(auth()->user(), 'stock_entry', StockEntry::class, $stockEntry->id,
+                fn () => $this->stockService->cancelEntry($stockEntry->refresh()));
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -561,12 +558,9 @@ class StockEntryController extends Controller
 
     public function recall(StockEntry $stockEntry): RedirectResponse
     {
-        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_entry', $stockEntry->id)) {
-            return back()->with('error', $blocked);
-        }
-
         try {
-            $this->stockService->recallEntry($stockEntry);
+            VoucherJournalPostingService::guardReversal(auth()->user(), 'stock_entry', StockEntry::class, $stockEntry->id,
+                fn () => $this->stockService->recallEntry($stockEntry->refresh()));
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }

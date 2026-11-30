@@ -5,6 +5,7 @@ namespace App\Services\Inventory;
 use App\Models\JournalEntry;
 use App\Models\User;
 use App\Services\AccountingService;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -71,25 +72,53 @@ class VoucherJournalPostingService
             ])->all();
     }
 
-    /** Chứng từ có bút toán gốc (không phải bút toán đảo) đang ở trạng thái Đã ghi sổ. */
-    public static function hasPostedFor(string $refType, int $refId): bool
+    /**
+     * Chứng từ có bút toán gốc (không phải bút toán đảo) đang ở trạng thái Đã ghi sổ.
+     * $lock = true: khóa FOR UPDATE mọi bút toán của chứng từ (gọi trong transaction) — chờ thao tác
+     * ghi sổ đang chạy commit xong rồi mới đọc trạng thái, và chặn ghi sổ chen vào cho tới khi xong.
+     */
+    public static function hasPostedFor(string $refType, int $refId, bool $lock = false): bool
     {
-        return JournalEntry::where('reference_type', $refType)->where('reference_id', $refId)
-            ->where('status', 'posted')->whereRaw("description NOT LIKE 'Đảo:%'")->exists();
+        $q = JournalEntry::where('reference_type', $refType)->where('reference_id', $refId);
+        if (! $lock) {
+            return $q->where('status', 'posted')->whereRaw("description NOT LIKE 'Đảo:%'")->exists();
+        }
+
+        return $q->orderBy('id')->lockForUpdate()->get(['id', 'status', 'description'])
+            ->contains(fn ($e) => $e->status === 'posted' && ! str_starts_with((string) $e->description, 'Đảo:'));
     }
 
     /**
      * Thu hồi / hủy / sửa ngày chứng từ có bút toán ĐÃ GHI SỔ = đảo/sửa sổ kế toán → cần cùng quyền với ghi sổ.
      * Trả về lý do chặn, hoặc null nếu được phép (chưa ghi sổ thì chỉ cần quyền kho hiện có).
      */
-    public static function reverseBlockedReason(?User $user, string $refType, int $refId): ?string
+    public static function reverseBlockedReason(?User $user, string $refType, int $refId, bool $lock = false): ?string
     {
-        if (! self::hasPostedFor($refType, $refId) || self::canPost($user)) {
+        if (self::canPost($user) || ! self::hasPostedFor($refType, $refId, $lock)) {
             return null;
         }
 
         return 'Bút toán của phiếu đã ghi sổ — cần quyền ghi sổ bút toán và quản lý kế toán '
             . '(accounting.journals.post + accounting.manage) để thu hồi, hủy hoặc sửa ngày phiếu.';
+    }
+
+    /**
+     * Chạy thao tác thu hồi / hủy / sửa ngày trong MỘT transaction: khóa phiếu → khóa bút toán → kiểm tra quyền
+     * → thực hiện. Không còn khe hở giữa bước kiểm tra và bước đảo sổ khi có người ghi sổ đồng thời.
+     *
+     * @param class-string<\Illuminate\Database\Eloquent\Model> $voucherClass
+     * @throws RuntimeException khi bị chặn (rollback, không thay đổi dữ liệu)
+     */
+    public static function guardReversal(?User $user, string $refType, string $voucherClass, int $voucherId, callable $action): mixed
+    {
+        return DB::transaction(function () use ($user, $refType, $voucherClass, $voucherId, $action) {
+            $voucherClass::whereKey($voucherId)->lockForUpdate()->first();
+            if ($blocked = self::reverseBlockedReason($user, $refType, $voucherId, true)) {
+                throw new RuntimeException($blocked);
+            }
+
+            return $action();
+        });
     }
 
     private function active(string $refType, int $refId)
