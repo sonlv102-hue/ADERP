@@ -593,6 +593,7 @@ class StockExitController extends Controller
         return Inertia::render('Warehouse/StockExits/Show', [
             'hasOrderContract' => $this->orderHasContract($stockExit->order_id),
             'journalEntries'   => app(VoucherJournalPostingService::class)->listFor('stock_exit', $stockExit->id),
+            'postedLocked'     => VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_exit', $stockExit->id) !== null,
             'exit' => [
                 'id'           => $stockExit->id,
                 'code'         => $stockExit->code,
@@ -911,10 +912,8 @@ class StockExitController extends Controller
     public function recall(StockExit $stockExit): RedirectResponse
     {
         // Thu hồi đảo bút toán ĐÃ GHI SỔ → cần cùng mức quyền với ghi sổ
-        $hasPosted = \App\Models\JournalEntry::where('reference_type', 'stock_exit')->where('reference_id', $stockExit->id)
-            ->where('status', 'posted')->whereRaw("description NOT LIKE 'Đảo:%'")->exists();
-        if ($hasPosted && ! VoucherJournalPostingService::canPost(auth()->user())) {
-            return back()->with('error', 'Bút toán của phiếu đã ghi sổ — cần quyền ghi sổ bút toán (kế toán) để thu hồi phiếu.');
+        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_exit', $stockExit->id)) {
+            return back()->with('error', $blocked);
         }
 
         try {
@@ -952,6 +951,10 @@ class StockExitController extends Controller
 
     public function cancel(StockExit $stockExit): RedirectResponse
     {
+        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_exit', $stockExit->id)) {
+            return back()->with('error', $blocked);
+        }
+
         try {
             $this->stockService->cancelExit($stockExit);
         } catch (\RuntimeException $e) {
@@ -967,6 +970,10 @@ class StockExitController extends Controller
             'new_date' => ['required', 'date'],
             'reason'   => ['required', 'string', 'max:255'],
         ]);
+
+        if ($blocked = VoucherJournalPostingService::reverseBlockedReason($request->user(), 'stock_exit', $stockExit->id)) {
+            return back()->with('error', $blocked);
+        }
 
         try {
             $service->updateExitDate($stockExit, $data['new_date'], $data['reason'], $request->user());

@@ -44,7 +44,11 @@
             </svg>
             Xóa phiếu
           </button>
-          <button v-if="entry.status === 'confirmed'" @click="showRecallModal = true"
+          <span v-if="entry.status === 'confirmed' && postedLocked" class="self-center text-xs text-gray-500"
+            title="Thu hồi hoặc hủy phiếu đã ghi sổ cần quyền ghi sổ bút toán và quản lý kế toán">
+            Bút toán đã ghi sổ — cần quyền kế toán để thu hồi/hủy
+          </span>
+          <button v-if="entry.status === 'confirmed' && !postedLocked" @click="showRecallModal = true"
             class="px-4 py-2 border border-amber-300 text-amber-700 rounded-lg text-sm font-medium hover:bg-amber-50 flex items-center gap-1.5">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -52,7 +56,7 @@
             </svg>
             Thu hồi để sửa
           </button>
-          <button v-if="entry.status === 'confirmed'" @click="showReverseModal = true"
+          <button v-if="entry.status === 'confirmed' && !postedLocked" @click="showReverseModal = true"
             class="px-4 py-2 border border-red-300 text-red-600 rounded-lg text-sm font-medium hover:bg-red-50 flex items-center gap-1.5">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -313,7 +317,11 @@ import StatusBadge from '@/Components/Shared/StatusBadge.vue';
 import VoucherJournalPanel from '@/Components/Shared/VoucherJournalPanel.vue';
 import { useCurrency } from '@/composables/useCurrency';
 
-const props = defineProps({ entry: Object, journalEntries: { type: Array, default: () => [] } });
+const props = defineProps({
+  entry: Object,
+  journalEntries: { type: Array, default: () => [] },
+  postedLocked: { type: Boolean, default: false },
+});
 
 const { formatVnd } = useCurrency();
 const showReverseModal = ref(false);

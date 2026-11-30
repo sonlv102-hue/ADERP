@@ -150,6 +150,8 @@
             "Lập và sửa phiếu nhập thủ công: \"warehouse.stock_entries.create_manual\"; xác nhận, thu hồi, hủy phiếu nhập: \"warehouse.stock_entries.confirm\".",
             "Lập phiếu xuất: \"warehouse.stock_exits.create\"; sửa phiếu nháp: \"warehouse.stock_exits.update\"; xác nhận, thu hồi, hủy phiếu xuất: \"warehouse.stock_exits.confirm\".",
             "Ghi sổ ngay khi lưu: thêm \"accounting.journals.post\" và \"accounting.manage\".",
+            "Thu hồi, hủy (hoặc sửa ngày xuất kho) phiếu có bút toán ĐÃ GHI SỔ: ngoài quyền kho trên, cần thêm \"accounting.journals.post\" và \"accounting.manage\". Không đủ quyền thì nút bị ẩn và hệ thống từ chối. Phiếu có bút toán còn nháp chỉ cần quyền kho.",
+            "Chọn tài khoản đối ứng trên phiếu: không có quyền riêng — ai được lập/sửa phiếu thì chọn được; hệ thống kiểm tra tài khoản phải là TK chi tiết, đang sử dụng, không phải TK hàng tồn kho, và đúng quy tắc đối tượng (331, 131, 154).",
             "Xem và mở bút toán liên quan: \"accounting.view\" và \"accounting.journals.view\"."
           ],
           "expected": "Người không có quyền ghi sổ không thấy nút \"Lưu, xác nhận & ghi sổ\"; hệ thống từ chối nếu gửi yêu cầu ghi sổ.",

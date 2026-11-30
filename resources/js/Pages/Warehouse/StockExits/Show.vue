@@ -32,15 +32,19 @@
             class="bg-primary-600 hover:bg-primary-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
             Xác nhận
           </button>
-          <button v-if="['draft','confirmed'].includes(exit.status)" @click="cancelExit"
+          <button v-if="exit.status === 'draft' || (exit.status === 'confirmed' && !postedLocked)" @click="cancelExit"
             class="px-4 py-2 border border-orange-300 text-orange-700 rounded-lg text-sm font-medium hover:bg-orange-50">
             Hủy phiếu
           </button>
-          <button v-if="exit.status === 'confirmed' && exit.can_recall" @click="recallExit" class="erp-btn-secondary"
+          <button v-if="exit.status === 'confirmed' && exit.can_recall && !postedLocked" @click="recallExit" class="erp-btn-secondary"
             title="Đảo kho, giá vốn và bút toán, đưa phiếu về nháp để sửa (giữ nguyên mã phiếu)">
             Thu hồi để sửa
           </button>
-          <button v-if="isAdmin && exit.status === 'confirmed'" @click="openEditDateModal"
+          <span v-if="exit.status === 'confirmed' && postedLocked" class="self-center text-xs text-gray-500"
+            title="Thu hồi, hủy hoặc sửa ngày phiếu đã ghi sổ cần quyền ghi sổ bút toán và quản lý kế toán">
+            Bút toán đã ghi sổ — cần quyền kế toán để thu hồi/hủy
+          </span>
+          <button v-if="isAdmin && exit.status === 'confirmed' && !postedLocked" @click="openEditDateModal"
             class="flex items-center gap-1.5 px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-700 hover:bg-gray-50">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -288,6 +292,7 @@ const props = defineProps({
   exit: Object,
   hasOrderContract: { type: Boolean, default: true },
   journalEntries: { type: Array, default: () => [] },
+  postedLocked: { type: Boolean, default: false },
 });
 
 const { formatVnd } = useCurrency();

@@ -24,6 +24,7 @@ use App\Models\PurchaseOrder;
 use App\Models\ProjectInventoryLot;
 use App\Models\StockExitItemLotAllocation;
 use App\Models\StockMovement;
+use App\Services\Inventory\VoucherJournalPostingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -452,7 +453,8 @@ class StockEntryController extends Controller
             ->first();
 
         return Inertia::render('Warehouse/StockEntries/Show', [
-            'journalEntries' => app(\App\Services\Inventory\VoucherJournalPostingService::class)->listFor('stock_entry', $stockEntry->id),
+            'journalEntries' => app(VoucherJournalPostingService::class)->listFor('stock_entry', $stockEntry->id),
+            'postedLocked'   => VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_entry', $stockEntry->id) !== null,
             'entry' => [
                 'id' => $stockEntry->id,
                 'code' => $stockEntry->code,
@@ -539,6 +541,10 @@ class StockEntryController extends Controller
 
     public function cancel(StockEntry $stockEntry): RedirectResponse
     {
+        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_entry', $stockEntry->id)) {
+            return back()->with('error', $blocked);
+        }
+
         try {
             $this->stockService->cancelEntry($stockEntry);
         } catch (\RuntimeException $e) {
@@ -555,6 +561,10 @@ class StockEntryController extends Controller
 
     public function recall(StockEntry $stockEntry): RedirectResponse
     {
+        if ($blocked = VoucherJournalPostingService::reverseBlockedReason(auth()->user(), 'stock_entry', $stockEntry->id)) {
+            return back()->with('error', $blocked);
+        }
+
         try {
             $this->stockService->recallEntry($stockEntry);
         } catch (\RuntimeException $e) {

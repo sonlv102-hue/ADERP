@@ -71,6 +71,27 @@ class VoucherJournalPostingService
             ])->all();
     }
 
+    /** Chứng từ có bút toán gốc (không phải bút toán đảo) đang ở trạng thái Đã ghi sổ. */
+    public static function hasPostedFor(string $refType, int $refId): bool
+    {
+        return JournalEntry::where('reference_type', $refType)->where('reference_id', $refId)
+            ->where('status', 'posted')->whereRaw("description NOT LIKE 'Đảo:%'")->exists();
+    }
+
+    /**
+     * Thu hồi / hủy / sửa ngày chứng từ có bút toán ĐÃ GHI SỔ = đảo/sửa sổ kế toán → cần cùng quyền với ghi sổ.
+     * Trả về lý do chặn, hoặc null nếu được phép (chưa ghi sổ thì chỉ cần quyền kho hiện có).
+     */
+    public static function reverseBlockedReason(?User $user, string $refType, int $refId): ?string
+    {
+        if (! self::hasPostedFor($refType, $refId) || self::canPost($user)) {
+            return null;
+        }
+
+        return 'Bút toán của phiếu đã ghi sổ — cần quyền ghi sổ bút toán và quản lý kế toán '
+            . '(accounting.journals.post + accounting.manage) để thu hồi, hủy hoặc sửa ngày phiếu.';
+    }
+
     private function active(string $refType, int $refId)
     {
         return JournalEntry::where('reference_type', $refType)->where('reference_id', $refId)
