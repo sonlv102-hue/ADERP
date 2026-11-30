@@ -32,6 +32,8 @@ use App\Http\Controllers\Reports\VatReportController;
 use App\Http\Controllers\Reports\InventoryKpiDrilldownController;
 use App\Http\Controllers\Reports\InventoryIntegrityController;
 use App\Http\Controllers\Reports\InventoryIntegrityIssueController;
+use App\Http\Controllers\Help\HelpGuideController;
+use App\Http\Controllers\Help\HelpAcceptanceController;
 use App\Http\Controllers\Reports\InventoryReportController;
 use App\Http\Controllers\Reports\InventoryTransactionReportController;
 use App\Http\Controllers\Reports\StockEntryDetailReportController;
@@ -891,6 +893,17 @@ Route::middleware('auth')->group(function () {
         Route::post('{issue}/note',     [InventoryIntegrityIssueController::class, 'note'])->name('note')->middleware('can:reports.inventory_integrity.note');
         Route::post('{issue}/resolution', [InventoryIntegrityIssueController::class, 'resolution'])->name('resolution')->middleware('can:reports.inventory_integrity.note');
         Route::post('{issue}/accept',   [InventoryIntegrityIssueController::class, 'accept'])->name('accept')->middleware('can:reports.inventory_integrity.accept');
+    });
+
+    // Hướng dẫn sử dụng + nghiệm thu trực tuyến (chỉ ghi bảng help_acceptance_*, không đụng chứng từ nghiệp vụ)
+    Route::prefix('help')->name('help.')->middleware('can:help.view')->group(function () {
+        Route::get('/',                            [HelpGuideController::class, 'index'])->name('index');
+        Route::get('{guide}',                      [HelpGuideController::class, 'show'])->name('show');
+        Route::get('{guide}/files/{file}',         [HelpGuideController::class, 'download'])->name('download')->middleware('can:help.documents.download');
+        Route::get('{guide}/acceptance/export',    [HelpAcceptanceController::class, 'export'])->name('acceptance.export')->middleware('can:help.acceptance.view');
+        Route::put('{guide}/acceptance/{code}',    [HelpAcceptanceController::class, 'record'])->name('acceptance.record')->middleware('can:help.acceptance.record');
+        Route::post('{guide}/acceptance/approval', [HelpAcceptanceController::class, 'approve'])->name('acceptance.approve')->middleware('can:help.acceptance.approve');
+        Route::post('{guide}/acceptance/reopen', [HelpAcceptanceController::class, 'reopen'])->name('acceptance.reopen')->middleware('can:help.acceptance.approve');
     });
 
     // Reports - báo cáo
