@@ -12,7 +12,7 @@ class StockExitItem extends Model
         'stock_exit_id', 'project_id',
         'product_id', 'order_item_id',
         'quantity', 'unit_price', 'source_cost', 'total_cost', 'cost_source',
-        'avco_qty', 'avco_amount',
+        'avco_qty', 'avco_amount', 'counter_account_code',
     ];
 
     protected function casts(): array

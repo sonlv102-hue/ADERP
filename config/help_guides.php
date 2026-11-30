@@ -21,4 +21,14 @@ return [
             'dossier' => ['label' => 'Hồ sơ đối chiếu V7-B (Excel, 8 sheet)', 'path' => 'help/files/V7B_ho_so_doi_chieu.xlsx', 'name' => 'V7B_ho_so_doi_chieu.xlsx'],
         ],
     ],
+    // Hướng dẫn thao tác (không nghiệm thu). Nội dung không chứa số liệu production —
+    // bản nguồn: plans/261130-manual-inventory-transaction/help-manual-inventory.json
+    'manual-inventory' => [
+        'title' => 'Nhập kho khác, xuất kho khác và dùng nội bộ',
+        'module' => 'Kho và kế toán',
+        'content' => 'help/guides/manual-inventory.json',
+        'permission' => 'help.view',
+        'acceptance' => false,
+        'files' => [],
+    ],
 ];

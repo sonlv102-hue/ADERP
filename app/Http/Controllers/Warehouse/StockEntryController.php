@@ -452,10 +452,12 @@ class StockEntryController extends Controller
             ->first();
 
         return Inertia::render('Warehouse/StockEntries/Show', [
+            'journalEntries' => app(\App\Services\Inventory\VoucherJournalPostingService::class)->listFor('stock_entry', $stockEntry->id),
             'entry' => [
                 'id' => $stockEntry->id,
                 'code' => $stockEntry->code,
                 'entry_date' => $stockEntry->entry_date->format('d/m/Y'),
+                'posting_date' => $stockEntry->postingDate()->format('d/m/Y'),
                 'status' => $stockEntry->status->value,
                 'was_ever_confirmed' => $stockEntry->wasEverConfirmed(),
                 'status_label' => $stockEntry->status->label(),
@@ -487,6 +489,7 @@ class StockEntryController extends Controller
                     'quantity'   => $item->quantity,
                     'unit_price' => (float) $item->unit_price,
                     'tax_rate'   => (float) $item->tax_rate,
+                    'counter_account_code' => $item->counter_account_code,
                     'subtotal_excl' => (int) round($item->quantity * $item->unit_price),
                     'tax_amount'    => (int) round($item->lineTax()),
                     'total'         => (int) round($item->quantity * $item->unit_price + $item->lineTax()),

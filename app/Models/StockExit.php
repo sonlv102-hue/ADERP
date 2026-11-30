@@ -29,7 +29,7 @@ class StockExit extends Model
 
     protected $fillable = [
         'code', 'warehouse_id', 'to_warehouse_id', 'customer_id', 'order_id', 'purchase_order_id', 'created_by',
-        'exit_date', 'reason', 'status', 'notes',
+        'exit_date', 'posting_date', 'reason', 'status', 'notes',
         'item_usage_type', 'project_id',
         'issue_purpose', 'cost_account', 'inventory_account',
     ];
@@ -40,7 +40,30 @@ class StockExit extends Model
             'status'          => StockExitStatus::class,
             'item_usage_type' => ItemUsageType::class,
             'exit_date'       => 'date',
+            'posting_date'    => 'date',
         ];
+    }
+
+    /** Mục đích do kế toán tự chọn TK Nợ (chung cho phiếu, tùy chỉnh theo dòng). */
+    public const MANUAL_ACCOUNT_PURPOSES = ['other', 'internal_use'];
+
+    /** Mục đích được thu hồi về nháp để sửa (không gắn đơn bán / dự án / điều chuyển). */
+    public const RECALLABLE_PURPOSES = ['other', 'internal_use', 'selling_expense', 'admin_expense'];
+
+    /** Ngày hạch toán (bút toán + khóa kỳ kế toán); dữ liệu cũ chưa có → ngày chứng từ. */
+    public function postingDate(): \Illuminate\Support\Carbon
+    {
+        return $this->posting_date ?? $this->exit_date;
+    }
+
+    public function usesManualAccount(): bool
+    {
+        return in_array($this->issue_purpose, self::MANUAL_ACCOUNT_PURPOSES, true);
+    }
+
+    public function isRecallable(): bool
+    {
+        return in_array($this->issue_purpose, self::RECALLABLE_PURPOSES, true) && $this->order_id === null;
     }
 
     /** @deprecated Dùng nextCode() thay thế — an toàn hơn với concurrent requests */

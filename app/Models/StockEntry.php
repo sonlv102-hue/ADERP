@@ -26,7 +26,7 @@ class StockEntry extends Model
     protected static int    $codePad    = 4;
 
     protected $fillable = [
-        'code', 'warehouse_id', 'supplier_id', 'purchase_order_id', 'credit_account_code', 'project_id', 'created_by', 'entry_date', 'status', 'notes',
+        'code', 'warehouse_id', 'supplier_id', 'purchase_order_id', 'credit_account_code', 'project_id', 'created_by', 'entry_date', 'posting_date', 'status', 'notes',
     ];
 
     protected function casts(): array
@@ -34,7 +34,14 @@ class StockEntry extends Model
         return [
             'status' => StockEntryStatus::class,
             'entry_date' => 'date',
+            'posting_date' => 'date',
         ];
+    }
+
+    /** Ngày hạch toán (bút toán + khóa kỳ kế toán); dữ liệu cũ chưa có → ngày chứng từ. */
+    public function postingDate(): \Illuminate\Support\Carbon
+    {
+        return $this->posting_date ?? $this->entry_date;
     }
 
     /** @deprecated Dùng nextCode() thay thế — an toàn hơn với concurrent requests */

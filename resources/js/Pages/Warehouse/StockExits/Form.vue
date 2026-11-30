@@ -65,6 +65,13 @@
                 />
               </FormField>
 
+              <!-- Ngày hạch toán (mặc định = ngày xuất) -->
+              <FormField label="Ngày hạch toán" required :error="form.errors.posting_date"
+                :hint="postingDiffMonth ? '⚠ Khác tháng với ngày xuất' : 'Mặc định bằng ngày xuất (ngày chứng từ)'">
+                <input v-model="form.posting_date" type="date" class="erp-input" :class="{ 'erp-input-error': form.errors.posting_date }"
+                  @change="postingTouched = true" />
+              </FormField>
+
               <!-- Kho -->
               <FormField label="Kho xuất" required :error="form.errors.warehouse_id">
                 <SearchableSelect
@@ -89,6 +96,14 @@
                   <option value="">— Chọn mục đích —</option>
                   <option v-for="t in issuePurposes" :key="t.value" :value="t.value">{{ t.label }}</option>
                 </select>
+              </FormField>
+
+              <!-- TK Nợ do kế toán chọn: Xuất khác / Dùng nội bộ -->
+              <FormField v-if="isManualPurpose" label="TK Nợ chung" required :error="form.errors.cost_account"
+                hint="VD: 6422 chi phí QLDN, 6421 bán hàng, 811 chi phí khác, 1381 tài sản thiếu chờ xử lý, 632. Có thể chọn TK riêng cho từng dòng.">
+                <RemoteSearchSelect v-model="form.cost_account" :display-text="costAccountName" :search-url="route('search.account-codes')"
+                  :extra-params="{ detail_only: 1 }" placeholder="Tìm tài khoản..." :has-error="!!form.errors.cost_account"
+                  @change="opt => costAccountName = opt ? `${opt.code} - ${opt.label}` : ''" />
               </FormField>
 
               <!-- Khách hàng -->
@@ -331,6 +346,7 @@
                   <th class="w-16 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">ĐVT</th>
                   <th class="w-20 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">SL</th>
                   <th class="w-32 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">Giá vốn</th>
+                  <th v-if="showLineAccounts" class="min-w-[200px] px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">TK Nợ của dòng</th>
                   <th class="w-32 px-3 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-400">Thành tiền</th>
                   <th class="w-8 px-3 py-3" />
                 </tr>
@@ -395,6 +411,12 @@
                         Chưa xác định giá vốn
                       </p>
                     </td>
+                    <td v-if="showLineAccounts" class="px-3 py-2.5">
+                      <RemoteSearchSelect v-model="item.counter_account_code" :display-text="item._accountName ?? ''" :search-url="route('search.account-codes')"
+                        :extra-params="{ detail_only: 1 }" placeholder="Theo TK chung" :has-error="!!form.errors[`items.${index}.counter_account_code`]"
+                        @change="opt => item._accountName = opt ? `${opt.code} - ${opt.label}` : ''" />
+                      <p v-if="form.errors[`items.${index}.counter_account_code`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${index}.counter_account_code`] }}</p>
+                    </td>
                     <td class="px-3 py-2.5 text-right">
                       <p class="text-sm font-semibold text-gray-800">
                         {{ formatVnd(item.quantity * item.unit_price) }}
@@ -416,7 +438,7 @@
 
                   <!-- Serial picker: chỉ hiển thị khi product.has_serial = true -->
                   <tr v-if="item._hasSerial && form.warehouse_id" class="bg-blue-50/40">
-                    <td colspan="6" class="px-5 py-3">
+                    <td :colspan="showLineAccounts ? 7 : 6" class="px-5 py-3">
                       <div class="flex items-start gap-3">
                         <span class="mt-0.5 shrink-0 text-xs font-semibold text-blue-700">
                           Serial <span class="font-normal text-gray-400">({{ item.serial_ids.length }}/{{ item.quantity }})</span>
@@ -453,7 +475,7 @@
               </tbody>
               <tfoot class="border-t-2 border-gray-100 bg-gray-50/40">
                 <tr>
-                  <td colspan="4" class="px-5 py-3.5 text-right text-sm font-bold text-gray-700">Tổng cộng</td>
+                  <td :colspan="showLineAccounts ? 5 : 4" class="px-5 py-3.5 text-right text-sm font-bold text-gray-700">Tổng cộng</td>
                   <td class="px-3 py-3.5 text-right text-lg font-bold text-primary-700">{{ formatVnd(grandTotal) }}</td>
                   <td />
                 </tr>
@@ -465,6 +487,17 @@
             class="border-t border-red-100 bg-red-50 px-5 py-2.5 text-xs text-red-600">
             {{ form.errors.items }}
           </p>
+          <div v-if="isManualPurpose" class="border-t border-gray-100 px-5 py-3">
+            <label class="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" v-model="lineAccounts" /> Tùy chỉnh TK Nợ theo từng dòng hàng
+            </label>
+          </div>
+        </div>
+
+        <VoucherPreviewPanel :url="route('warehouse.stock-exits.preview')" :payload="previewPayload" />
+
+        <div v-if="form.errors.confirm" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Chưa xác nhận được, phiếu chưa được lưu: {{ form.errors.confirm }}
         </div>
 
         <!-- AVCO sync warning -->
@@ -500,7 +533,25 @@
         </div>
 
         <!-- Action bar -->
-        <div class="flex items-center gap-3 pb-2">
+        <div class="flex items-center gap-3 pb-2 flex-wrap">
+          <button
+            v-if="canConfirm"
+            type="button"
+            :disabled="form.processing || hasFallbackItems"
+            class="erp-btn-secondary"
+            @click="submit(true)"
+          >
+            Lưu &amp; Xác nhận
+          </button>
+          <button
+            v-if="canPost"
+            type="button"
+            :disabled="form.processing || hasFallbackItems"
+            class="erp-btn-success"
+            @click="submit(true, true)"
+          >
+            Lưu, xác nhận &amp; ghi sổ
+          </button>
           <button
             type="submit"
             :disabled="form.processing || hasFallbackItems"
@@ -510,7 +561,7 @@
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
             </svg>
-            {{ form.processing ? 'Đang lưu...' : (exit ? 'Cập nhật phiếu xuất' : 'Tạo phiếu xuất kho') }}
+            {{ form.processing ? 'Đang lưu...' : 'Lưu nháp' }}
           </button>
           <Link
             :href="route('warehouse.stock-exits.index')"
@@ -671,6 +722,7 @@ import SearchableSelect from '@/Components/Shared/SearchableSelect.vue';
 import RemoteSearchSelect from '@/Components/Shared/RemoteSearchSelect.vue';
 import { useCurrency } from '@/composables/useCurrency';
 import Modal from '@/Components/Shared/Modal.vue';
+import VoucherPreviewPanel from '@/Components/Shared/VoucherPreviewPanel.vue';
 
 const props = defineProps({
   nextCode: String,
@@ -684,6 +736,8 @@ const props = defineProps({
   prefillWarehouseId: { type: Number, default: null },
   prefillProjectId: { type: Number, default: null },
   prefillIssuePurpose: { type: String, default: null },
+  canConfirm: { type: Boolean, default: false },
+  canPost: { type: Boolean, default: false },
 });
 
 // Kho đích cho project_transfer (lọc bỏ kho nguồn)
@@ -729,6 +783,8 @@ const today = new Date().toISOString().slice(0, 10);
 const form = useForm({
   code:                props.exit?.code              ?? props.nextCode ?? '',
   exit_date:           props.exit?.exit_date         ?? today,
+  posting_date:        props.exit?.posting_date      ?? props.exit?.exit_date ?? today,
+  cost_account:        props.exit?.cost_account      ?? null,
   warehouse_id:        props.exit?.warehouse_id      ?? '',
   to_warehouse_id:     props.exit?.to_warehouse_id   ?? null,
   customer_id:         props.exit?.customer_id       ?? null,
@@ -745,6 +801,8 @@ const form = useForm({
     quantity:        item.quantity,
     unit_price:      item.unit_price,
     serial_ids:      item.serial_ids ?? [],
+    counter_account_code: item.counter_account_code ?? null,
+    _accountName:    item.counter_account_name ?? '',
     _productDisplay: item.product_code ? `${item.product_code} - ${item.product_name}` : (item.product_name ?? ''),
     _unit:           item.product_unit ?? '',
     _qtyOnHand:      null,
@@ -1214,7 +1272,34 @@ const grandTotal = computed(() =>
   form.items.reduce((sum, item) => sum + (item.quantity * item.unit_price), 0)
 );
 
-const submit = () => {
+// ── MANUAL_INVENTORY_TRANSACTION_V1: TK Nợ tự chọn, ngày hạch toán, xem trước, Lưu & Xác nhận ──
+const MANUAL_PURPOSES = ['other', 'internal_use'];
+const isManualPurpose = computed(() => MANUAL_PURPOSES.includes(form.issue_purpose));
+const costAccountName = ref(props.exit?.cost_account_name ?? '');
+const lineAccounts = ref(!!props.exit?.items?.some(i => i.counter_account_code));
+const showLineAccounts = computed(() => isManualPurpose.value && lineAccounts.value);
+
+const postingTouched = ref(!!props.exit && props.exit.posting_date !== props.exit.exit_date);
+watch(() => form.exit_date, d => { if (!postingTouched.value) form.posting_date = d; });
+const postingDiffMonth = computed(() => (form.posting_date || '').slice(0, 7) !== (form.exit_date || '').slice(0, 7));
+
+function payload(d) {
+  const manual = MANUAL_PURPOSES.includes(d.issue_purpose);
+  return {
+    ...d,
+    cost_account: manual ? d.cost_account : null,
+    items: d.items.map(it => ({ ...it, counter_account_code: manual && lineAccounts.value ? (it.counter_account_code ?? null) : null })),
+  };
+}
+
+const previewPayload = () => payload(form.data());
+
+const submit = (confirm = false, post = false) => {
+  const msg = post
+    ? 'Lưu, xác nhận và GHI SỔ phiếu xuất? Hệ thống trừ tồn kho, tính giá vốn và ghi sổ bút toán ngay (không qua bước duyệt bút toán).'
+    : 'Lưu và xác nhận phiếu xuất? Hệ thống sẽ trừ tồn kho, tính giá vốn và tạo bút toán nháp chờ kế toán ghi sổ.';
+  if (confirm === true && !window.confirm(msg)) return;
+  form.transform(d => ({ ...payload(d), confirm: confirm === true, post: post === true }));
   if (props.exit) {
     form.put(route('warehouse.stock-exits.update', props.exit.id));
   } else {

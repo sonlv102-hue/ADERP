@@ -36,6 +36,12 @@ class StockExitDateService
                 throw new RuntimeException('Ngày mới trùng với ngày hiện tại, không có gì để sửa.');
             }
 
+            // Phiếu có ngày hạch toán riêng (khác ngày chứng từ): sửa ngày ở đây sẽ làm lệch 2 ngày → thu hồi để sửa
+            if ($exit->posting_date && $exit->posting_date->format('Y-m-d') !== $oldDate) {
+                throw new RuntimeException('Phiếu có ngày hạch toán riêng (' . $exit->posting_date->format('d/m/Y')
+                    . ') — hãy thu hồi phiếu để sửa ngày chứng từ và ngày hạch toán cùng lúc.');
+            }
+
             $this->assertPeriodOpen(Carbon::parse($oldDate), 'ngày hiện tại');
             $this->assertPeriodOpen($newDateCarbon, 'ngày mới');
 
@@ -56,7 +62,7 @@ class StockExitDateService
                 ->lockForUpdate()
                 ->get();
 
-            $exit->update(['exit_date' => $newDateStr]);
+            $exit->update(['exit_date' => $newDateStr] + ($exit->posting_date ? ['posting_date' => $newDateStr] : []));
 
             $editNote = "Điều chỉnh ngày xuất kho {$exit->code} từ {$oldDate} sang {$newDateStr} bởi {$actor->name}. Lý do: {$reason}";
 

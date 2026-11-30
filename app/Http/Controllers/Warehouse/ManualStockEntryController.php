@@ -8,13 +8,17 @@ use App\Models\AccountCode;
 use App\Models\Project;
 use App\Models\ProjectWipEntry;
 use App\Services\AccountingSettings;
+use App\Services\Inventory\CounterAccountRules;
 use App\Services\Inventory\StockEntryItemWriter;
+use App\Services\Inventory\VoucherJournalPostingService;
+use App\Services\StockService;
 use App\Models\ProductSerial;
 use App\Models\StockEntry;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -37,17 +41,28 @@ class ManualStockEntryController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $data  = $this->validated($request, null);
-        $entry = DB::transaction(function () use ($data) {
-            $entry = StockEntry::create([
-                'code' => $data['code'], 'created_by' => auth()->id(), 'status' => StockEntryStatus::Draft,
-            ] + $this->header($data));
-            $this->writeItems($entry, $data);
-            return $entry;
-        });
+        $data    = $this->validated($request, null);
+        [$confirm, $post] = $this->wantsConfirm($request);
+        try {
+            $entry = DB::transaction(function () use ($data, $confirm, $post) {
+                $entry = StockEntry::create([
+                    'code' => $data['code'], 'created_by' => auth()->id(), 'status' => StockEntryStatus::Draft,
+                ] + $this->header($data));
+                $this->writeItems($entry, $data);
+                // Lưu & Xác nhận: lỗi xác nhận (kỳ khóa, bút toán...) → rollback cả phiếu, không để lại nháp dở dang
+                if ($confirm) app(StockService::class)->confirmEntry($entry->fresh());
+                if ($post) app(VoucherJournalPostingService::class)->postFor('stock_entry', $entry->id);
+                return $entry;
+            });
+        } catch (QueryException $e) {
+            report($e); // lỗi CSDL: không hiện câu SQL cho người dùng
+            return back()->withErrors(['confirm' => 'Lỗi ghi dữ liệu, toàn bộ thao tác đã được hủy. Liên hệ quản trị hệ thống.'])->withInput();
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return back()->withErrors(['confirm' => $e->getMessage()])->withInput();
+        }
 
         return redirect()->route('warehouse.stock-entries.show', $entry)
-            ->with('success', 'Đã tạo phiếu nhập kho thủ công.');
+            ->with('success', $post ? 'Đã tạo, xác nhận và ghi sổ phiếu nhập kho.' : ($confirm ? 'Đã tạo và xác nhận phiếu nhập kho.' : 'Đã lưu nháp phiếu nhập kho thủ công.'));
     }
 
     public function edit(StockEntry $stockEntry): Response|RedirectResponse
@@ -65,15 +80,41 @@ class ManualStockEntryController extends Controller
         }
 
         $data = $this->validated($request, $stockEntry);
-        DB::transaction(function () use ($data, $stockEntry) {
-            $writer = new StockEntryItemWriter($stockEntry);
-            $stockEntry->update(['code' => $data['code']] + $this->header($data));
-            $this->writeItems($stockEntry, $data, $writer);
-            $writer->finish();
-        });
+        if ($stockEntry->wasEverConfirmed()) {
+            $data['code'] = $stockEntry->code; // phiếu đã từng xác nhận (thu hồi để sửa) → giữ nguyên mã
+        }
+        [$confirm, $post] = $this->wantsConfirm($request);
+        try {
+            DB::transaction(function () use ($data, $stockEntry, $confirm, $post) {
+                $writer = new StockEntryItemWriter($stockEntry);
+                $stockEntry->update(['code' => $data['code']] + $this->header($data));
+                $this->writeItems($stockEntry, $data, $writer);
+                $writer->finish();
+                if ($confirm) app(StockService::class)->confirmEntry($stockEntry->fresh());
+                if ($post) app(VoucherJournalPostingService::class)->postFor('stock_entry', $stockEntry->id);
+            });
+        } catch (QueryException $e) {
+            report($e); // lỗi CSDL: không hiện câu SQL cho người dùng
+            return back()->withErrors(['confirm' => 'Lỗi ghi dữ liệu, toàn bộ thao tác đã được hủy. Liên hệ quản trị hệ thống.'])->withInput();
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return back()->withErrors(['confirm' => $e->getMessage()])->withInput();
+        }
 
         return redirect()->route('warehouse.stock-entries.show', $stockEntry)
-            ->with('success', 'Đã cập nhật phiếu nhập kho.');
+            ->with('success', $post ? 'Đã cập nhật, xác nhận và ghi sổ phiếu nhập kho.' : ($confirm ? 'Đã cập nhật và xác nhận phiếu nhập kho.' : 'Đã cập nhật phiếu nhập kho.'));
+    }
+
+    /**
+     * [confirm, post]: "Lưu & Xác nhận" cần quyền xác nhận phiếu;
+     * "Lưu, xác nhận & ghi sổ" cần thêm quyền ghi sổ bút toán — không tự ghi sổ thay người không có quyền.
+     */
+    private function wantsConfirm(Request $request): array
+    {
+        $post = $request->boolean('post');
+        if (! $post && ! $request->boolean('confirm')) return [false, false];
+        abort_unless($request->user()->can('warehouse.stock_entries.confirm'), 403, 'Bạn không có quyền xác nhận phiếu nhập kho.');
+        abort_if($post && ! VoucherJournalPostingService::canPost($request->user()), 403, 'Bạn không có quyền ghi sổ bút toán.');
+        return [true, $post];
     }
 
     private function guardEditable(StockEntry $entry): ?RedirectResponse
@@ -92,10 +133,13 @@ class ManualStockEntryController extends Controller
     {
         $entry?->load(['supplier', 'project', 'items.product', 'items.serials']);
         $account = $entry ? AccountCode::where('code', $entry->credit_account_code)->value('name') : null;
+        $names   = AccountCode::whereIn('code', $entry?->items->pluck('counter_account_code')->filter()->all() ?? [])->pluck('name', 'code');
 
         return Inertia::render('Warehouse/StockEntries/ManualForm', [
             'nextCode'   => $entry?->code ?? StockEntry::nextCode(),
             'warehouses' => Warehouse::orderBy('name')->get(['id', 'name']),
+            'canConfirm' => auth()->user()->can('warehouse.stock_entries.confirm'),
+            'canPost'    => auth()->user()->can('warehouse.stock_entries.confirm') && VoucherJournalPostingService::canPost(auth()->user()),
             'entry'      => $entry ? [
                 'id'                  => $entry->id,
                 'kind'                => $entry->manualKind(),
@@ -107,6 +151,8 @@ class ManualStockEntryController extends Controller
                 'credit_account_code' => $entry->credit_account_code,
                 'credit_account_name' => $account ? "{$entry->credit_account_code} - {$account}" : $entry->credit_account_code,
                 'entry_date'          => $entry->entry_date->format('Y-m-d'),
+                'posting_date'        => $entry->postingDate()->format('Y-m-d'),
+                'code_locked'         => $entry->wasEverConfirmed(),
                 'notes'               => $entry->notes,
                 'items'               => $entry->items->map(fn ($i) => [
                     'product_id'   => $i->product_id,
@@ -117,6 +163,8 @@ class ManualStockEntryController extends Controller
                     'tax_rate'     => (float) $i->tax_rate,
                     'tax_amount'   => $i->tax_amount !== null ? (float) $i->tax_amount : null,
                     'serials'      => $i->serials->pluck('serial_number')->all(),
+                    'counter_account_code' => $i->counter_account_code,
+                    'counter_account_name' => $i->counter_account_code ? trim($i->counter_account_code . ' - ' . ($names[$i->counter_account_code] ?? '')) : null,
                 ])->values(),
             ] : null,
         ]);
@@ -129,6 +177,7 @@ class ManualStockEntryController extends Controller
             'project_id'          => ['nullable', 'required_if:kind,project_return', 'exists:projects,id'],
             'code'                => ['required', 'string', 'max:50', Rule::unique('stock_entries', 'code')->ignore($entry?->id), new \App\Rules\DocumentCodeNotIssued('NK-', $entry?->id)],
             'entry_date'          => ['required', 'date'],
+            'posting_date'        => ['nullable', 'date'],
             'warehouse_id'        => ['required', 'exists:warehouses,id'],
             'supplier_id'         => ['nullable', 'required_if:kind,purchase', 'exists:suppliers,id'],
             'credit_account_code' => ['nullable', 'required_if:kind,other', 'string'],
@@ -139,6 +188,7 @@ class ManualStockEntryController extends Controller
             'items.*.unit_price'  => ['required', 'numeric', 'min:0'],
             'items.*.tax_rate'    => ['nullable', 'numeric', 'in:0,5,8,10'],
             'items.*.tax_amount'  => ['nullable', 'numeric', 'min:0'],
+            'items.*.counter_account_code' => ['nullable', 'string', 'max:20'],
             'items.*.serials'     => ['nullable', 'array'],
             'items.*.serials.*'   => ['nullable', 'string', 'max:100'],
         ], [
@@ -163,8 +213,17 @@ class ManualStockEntryController extends Controller
             $data['supplier_id'] = null;
             $this->assertProjectWipCovers((int) $data['project_id'], $data['items']);
         } else {
-            $this->assertOtherCreditAccount($data['credit_account_code']);
+            CounterAccountRules::assert($data['credit_account_code'], 'credit_account_code', ['direction' => 'entry']);
+            foreach ($data['items'] as $i => $item) {
+                if (! empty($item['counter_account_code'])) {
+                    CounterAccountRules::assert($item['counter_account_code'], "items.{$i}.counter_account_code", ['direction' => 'entry']);
+                }
+            }
         }
+        if ($data['kind'] !== 'other') { // TK theo dòng chỉ áp dụng cho "nhập khác"
+            foreach ($data['items'] as $i => $item) $data['items'][$i]['counter_account_code'] = null;
+        }
+        $data['posting_date'] = $data['posting_date'] ?? $data['entry_date'];
         if ($data['kind'] !== 'project_return') {
             $data['project_id'] = null;
         }
@@ -187,23 +246,6 @@ class ManualStockEntryController extends Controller
                     'Tiền VAT không được lớn hơn giá trị hàng chưa VAT ('.number_format($excl, 0, ',', '.').' đ).']);
             }
         }
-    }
-
-    /** TK Có của "nhập khác": phải là TK chi tiết đang dùng, không phải 331 (dùng loại mua hàng) hay TK kho 15x (trừ 154). */
-    private function assertOtherCreditAccount(string $code): void
-    {
-        $acc = AccountCode::where('code', $code)->first();
-        $msg = match (true) {
-            !$acc                           => 'TK đối ứng không tồn tại.',
-            !$acc->is_detail                => 'TK đối ứng phải là TK chi tiết (không dùng TK tổng hợp).',
-            $acc->is_active === false       => 'TK đối ứng đang ngừng sử dụng.',
-            str_starts_with($code, '331')   => 'Nhập hàng của NCC (TK 331) hãy chọn loại "Mua hàng của NCC".',
-            // TK 154 được phép: kế toán tự chịu trách nhiệm, không gắn dự án / không ghi giảm WIP.
-            str_starts_with($code, '15') && !str_starts_with($code, '154')
-                                            => 'TK đối ứng không được là TK hàng tồn kho (15x).',
-            default                         => null,
-        };
-        if ($msg) throw ValidationException::withMessages(['credit_account_code' => $msg]);
     }
 
     /** Giá trị nhập lại không được vượt chi phí dở dang (WIP) còn lại của dự án — tránh 154 âm. */
@@ -251,6 +293,7 @@ class ManualStockEntryController extends Controller
             'purchase_order_id'   => null,
             'credit_account_code' => $data['credit_account_code'],
             'entry_date'          => $data['entry_date'],
+            'posting_date'        => $data['posting_date'],
             'notes'               => $data['notes'] ?? null,
         ];
     }
@@ -269,6 +312,7 @@ class ManualStockEntryController extends Controller
                 'tax_rate'   => $taxRate,
                 'tax_amount' => $taxAmount,
                 'unit_cost'  => (float) $item['unit_price'],
+                'counter_account_code' => $item['counter_account_code'] ?? null,
             ];
             $row = $writer ? $writer->put($attrs) : $entry->items()->create($attrs);
             foreach (array_filter($item['serials'] ?? [], fn ($s) => $s !== '' && $s !== null) as $serial) {

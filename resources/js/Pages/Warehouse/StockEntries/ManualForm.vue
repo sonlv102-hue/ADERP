@@ -17,7 +17,7 @@
           "Hàng hóa / NVL / CCDC" để không ghi công nợ lần 2.</span>
       </div>
 
-      <form @submit.prevent="submit" class="space-y-5">
+      <form @submit.prevent="submit(false)" class="space-y-5">
         <div class="bg-white rounded-xl border border-gray-200 p-6 space-y-5">
           <FormField label="Loại nhập" required :error="form.errors.kind">
             <div class="flex flex-wrap gap-4 text-sm">
@@ -28,11 +28,16 @@
           </FormField>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <FormField label="Mã phiếu" required :error="form.errors.code">
-              <input v-model="form.code" type="text" class="erp-input" :class="{ 'erp-input-error': form.errors.code }" />
+            <FormField label="Mã phiếu" required :error="form.errors.code" :hint="e?.code_locked ? 'Phiếu đã từng xác nhận — giữ nguyên mã' : ''">
+              <input v-model="form.code" type="text" class="erp-input" :disabled="e?.code_locked" :class="{ 'erp-input-error': form.errors.code }" />
             </FormField>
-            <FormField label="Ngày nhập" required :error="form.errors.entry_date">
+            <FormField label="Ngày chứng từ (ngày nhập kho)" required :error="form.errors.entry_date">
               <input v-model="form.entry_date" type="date" class="erp-input" :class="{ 'erp-input-error': form.errors.entry_date }" />
+            </FormField>
+            <FormField label="Ngày hạch toán" required :error="form.errors.posting_date"
+              :hint="postingDiffMonth ? '⚠ Khác tháng với ngày chứng từ' : 'Mặc định bằng ngày chứng từ'">
+              <input v-model="form.posting_date" type="date" class="erp-input" :class="{ 'erp-input-error': form.errors.posting_date }"
+                @change="postingTouched = true" />
             </FormField>
             <FormField label="Kho nhập" required :error="form.errors.warehouse_id">
               <select v-model="form.warehouse_id" class="erp-input" :class="{ 'erp-input-error': form.errors.warehouse_id }">
@@ -51,8 +56,8 @@
                 placeholder="Tìm nhà cung cấp..." :has-error="!!form.errors.supplier_id"
                 @change="opt => supplierName = opt?.label ?? ''" />
             </FormField>
-            <FormField v-if="form.kind === 'other'" label="TK đối ứng (bên Có)" required :error="form.errors.credit_account_code"
-              hint="VD: 711 hàng tặng/biếu, 3381 hàng thừa chờ xử lý, 4111 góp vốn, 154 (không gắn dự án, không giảm WIP)">
+            <FormField v-if="form.kind === 'other'" label="TK đối ứng chung (bên Có)" required :error="form.errors.credit_account_code"
+              hint="VD: 711 hàng tặng/biếu, 3381 hàng thừa chờ xử lý, 4111 góp vốn, 154 (không gắn dự án, không giảm WIP). Có thể chọn TK riêng cho từng dòng bên dưới.">
               <RemoteSearchSelect v-model="form.credit_account_code" :display-text="accountName" :search-url="route('search.account-codes')"
                 :extra-params="{ detail_only: 1 }" placeholder="Tìm tài khoản..." :has-error="!!form.errors.credit_account_code"
                 @change="opt => accountName = opt ? `${opt.code} - ${opt.label}` : ''" />
@@ -67,7 +72,12 @@
         <div class="bg-white rounded-xl border border-gray-200 overflow-x-auto">
           <div class="px-5 py-4 border-b border-gray-200 flex items-center justify-between flex-wrap gap-y-2">
             <h2 class="text-base font-semibold text-gray-800">Chi tiết hàng hóa nhập</h2>
-            <button type="button" @click="addLine" class="erp-btn-secondary erp-btn-sm">+ Thêm dòng</button>
+            <div class="flex items-center gap-3 flex-wrap">
+              <label v-if="form.kind === 'other'" class="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" v-model="lineAccounts" /> Tùy chỉnh TK Có theo từng dòng
+              </label>
+              <button type="button" @click="addLine" class="erp-btn-secondary erp-btn-sm">+ Thêm dòng</button>
+            </div>
           </div>
           <table class="min-w-full text-sm">
             <thead class="bg-gray-50 border-b border-gray-200">
@@ -77,6 +87,7 @@
                 <th class="text-right px-3 py-3 font-semibold text-gray-600">Đơn giá (chưa VAT)</th>
                 <th class="text-center px-3 py-3 font-semibold text-gray-600">% VAT</th>
                 <th class="text-right px-3 py-3 font-semibold text-gray-600">Tiền VAT</th>
+                <th v-if="showLineAccounts" class="text-left px-3 py-3 font-semibold text-gray-600 min-w-[220px]">TK Có của dòng</th>
                 <th class="text-left px-3 py-3 font-semibold text-gray-600 min-w-[200px]">Serial (mỗi dòng 1 số)</th>
                 <th class="text-right px-3 py-3 font-semibold text-gray-600">Thành tiền</th>
                 <th class="px-3 py-3"></th>
@@ -112,6 +123,12 @@
                     class="block ml-auto mt-1 text-xs text-blue-600 hover:text-blue-800">Tự tính lại</button>
                   <p v-if="form.errors[`items.${i}.tax_amount`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${i}.tax_amount`] }}</p>
                 </td>
+                <td v-if="showLineAccounts" class="px-3 py-3">
+                  <RemoteSearchSelect v-model="item.counter_account_code" :display-text="item.counter_account_name" :search-url="route('search.account-codes')"
+                    :extra-params="{ detail_only: 1 }" placeholder="Theo TK chung" :has-error="!!form.errors[`items.${i}.counter_account_code`]"
+                    @change="opt => item.counter_account_name = opt ? `${opt.code} - ${opt.label}` : ''" />
+                  <p v-if="form.errors[`items.${i}.counter_account_code`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${i}.counter_account_code`] }}</p>
+                </td>
                 <td class="px-3 py-3">
                   <textarea v-model="item.serial_text" rows="2" class="erp-input font-mono text-xs" placeholder="Không bắt buộc" />
                   <p v-if="form.errors[`items.${i}.serials`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${i}.serials`] }}</p>
@@ -125,7 +142,7 @@
             </tbody>
             <tfoot class="bg-gray-50 border-t border-gray-200">
               <tr>
-                <td colspan="6" class="px-4 py-3 text-right font-semibold text-gray-700">Tổng cộng<span v-if="totalTax" class="font-normal text-gray-500"> (VAT {{ formatVnd(totalTax) }})</span>:</td>
+                <td :colspan="showLineAccounts ? 7 : 6" class="px-4 py-3 text-right font-semibold text-gray-700">Tổng cộng<span v-if="totalTax" class="font-normal text-gray-500"> (VAT {{ formatVnd(totalTax) }})</span>:</td>
                 <td class="px-3 py-3 text-right font-bold text-gray-900 whitespace-nowrap">{{ formatVnd(grandTotal) }}</td>
                 <td></td>
               </tr>
@@ -134,9 +151,20 @@
           <p v-if="form.errors.items" class="px-5 py-2 text-xs text-red-600">{{ form.errors.items }}</p>
         </div>
 
-        <div class="flex gap-3">
-          <button type="submit" :disabled="form.processing" class="erp-btn-primary">
-            {{ form.processing ? 'Đang lưu...' : entry ? 'Cập nhật phiếu nhập' : 'Tạo phiếu nhập (nháp)' }}
+        <VoucherPreviewPanel :url="route('warehouse.stock-entries.manual.preview')" :payload="previewPayload" />
+
+        <div v-if="form.errors.confirm" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Chưa xác nhận được, phiếu chưa được lưu: {{ form.errors.confirm }}
+        </div>
+        <div class="flex gap-3 flex-wrap">
+          <button type="button" :disabled="form.processing" class="erp-btn-secondary" @click="submit(false)">
+            {{ form.processing ? 'Đang lưu...' : 'Lưu nháp' }}
+          </button>
+          <button v-if="canConfirm" type="button" :disabled="form.processing" class="erp-btn-primary" @click="submit(true)">
+            Lưu &amp; Xác nhận
+          </button>
+          <button v-if="canPost" type="button" :disabled="form.processing" class="erp-btn-success" @click="submit(true, true)">
+            Lưu, xác nhận &amp; ghi sổ
           </button>
           <Link :href="backUrl" class="erp-btn-secondary">Hủy</Link>
         </div>
@@ -151,12 +179,15 @@ import { Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Components/Layout/AppLayout.vue';
 import FormField from '@/Components/Shared/FormField.vue';
 import RemoteSearchSelect from '@/Components/Shared/RemoteSearchSelect.vue';
+import VoucherPreviewPanel from '@/Components/Shared/VoucherPreviewPanel.vue';
 import { useCurrency } from '@/composables/useCurrency';
 
 const props = defineProps({
   nextCode: String,
   warehouses: Array,
   entry: { type: Object, default: null },
+  canConfirm: { type: Boolean, default: false },
+  canPost: { type: Boolean, default: false },
 });
 
 const { formatVnd } = useCurrency();
@@ -172,6 +203,8 @@ const newLine = (src = {}) => ({
   tax_amount: src.tax_amount ?? null,
   tax_manual: src.tax_amount != null,
   serial_text: (src.serials ?? []).join('\n'),
+  counter_account_code: src.counter_account_code ?? null,
+  counter_account_name: src.counter_account_name ?? '',
 });
 
 const e = props.entry;
@@ -184,6 +217,7 @@ const form = useForm({
   kind: e?.kind ?? 'purchase',
   code: props.nextCode ?? '',
   entry_date: e?.entry_date ?? new Date().toISOString().slice(0, 10),
+  posting_date: e?.posting_date ?? e?.entry_date ?? new Date().toISOString().slice(0, 10),
   warehouse_id: e?.warehouse_id ?? (props.warehouses.length === 1 ? props.warehouses[0].id : null),
   supplier_id: e?.supplier_id ?? null,
   project_id: e?.project_id ?? null,
@@ -191,6 +225,14 @@ const form = useForm({
   notes: e?.notes ?? '',
   items: e?.items?.length ? e.items.map(newLine) : [newLine()],
 });
+
+// Ngày hạch toán mặc định = ngày chứng từ (cho tới khi người dùng tự đổi)
+const postingTouched = ref(!!e && e.posting_date !== e.entry_date);
+watch(() => form.entry_date, d => { if (!postingTouched.value) form.posting_date = d; });
+const postingDiffMonth = computed(() => (form.posting_date || '').slice(0, 7) !== (form.entry_date || '').slice(0, 7));
+
+const lineAccounts = ref(!!e?.items?.some(i => i.counter_account_code));
+const showLineAccounts = computed(() => form.kind === 'other' && lineAccounts.value);
 
 const journalHint = computed(() => ({
   purchase: 'Nợ 156/152/153 + 1331 / Có 331 (NCC)',
@@ -223,18 +265,29 @@ function onTaxInput(item, v) {
   item.tax_amount = v === '' ? null : Number(v);
 }
 
-function submit() {
-  form.transform(d => ({
+function payload(d) {
+  return {
     ...d,
     credit_account_code: d.kind === 'other' ? d.credit_account_code : null,
     supplier_id: d.kind === 'project_return' ? null : d.supplier_id,
     project_id: d.kind === 'project_return' ? d.project_id : null,
-    items: d.items.map(({ product_id, quantity, unit_price, tax_rate, tax_amount, tax_manual, serial_text }) => ({
+    items: d.items.map(({ product_id, quantity, unit_price, tax_rate, tax_amount, tax_manual, serial_text, counter_account_code }) => ({
       product_id, quantity, unit_price, tax_rate,
       tax_amount: tax_manual && d.kind !== 'project_return' ? tax_amount : null,
+      counter_account_code: d.kind === 'other' && lineAccounts.value ? counter_account_code : null,
       serials: serial_text.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean),
     })),
-  }));
+  };
+}
+
+const previewPayload = () => payload(form.data());
+
+function submit(confirm, post = false) {
+  const msg = post
+    ? 'Lưu, xác nhận và GHI SỔ phiếu nhập? Hệ thống ghi tăng tồn kho và ghi sổ bút toán ngay (không qua bước duyệt bút toán).'
+    : 'Lưu và xác nhận phiếu nhập? Hệ thống sẽ ghi tăng tồn kho và tạo bút toán nháp chờ kế toán ghi sổ.';
+  if (confirm && !window.confirm(msg)) return;
+  form.transform(d => ({ ...payload(d), confirm, post }));
   if (e) form.put(route('warehouse.stock-entries.manual.update', e.id));
   else form.post(route('warehouse.stock-entries.manual.store'));
 }

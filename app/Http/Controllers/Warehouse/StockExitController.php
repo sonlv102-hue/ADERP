@@ -26,10 +26,12 @@ use App\Models\Warehouse;
 use App\Services\AccountingService;
 use App\Services\StockExitDateService;
 use App\Services\StockExitPrefillFromOrderService;
+use App\Services\Inventory\VoucherJournalPostingService;
 use App\Services\StockService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\JsonResponse;
@@ -94,6 +96,8 @@ class StockExitController extends Controller
                 'label' => $t->label(),
             ])->all(),
             'issuePurposes'   => $this->issuePurposesForDropdown(),
+            'canConfirm'      => auth()->user()->can('warehouse.stock_exits.confirm'),
+            'canPost'         => auth()->user()->can('warehouse.stock_exits.confirm') && VoucherJournalPostingService::canPost(auth()->user()),
             'prefillOrderId'       => $request->integer('order_id') ?: null,
             'prefillWarehouseId'   => $request->integer('warehouse_id') ?: null,
             'prefillProjectId'     => $request->integer('project_id') ?: null,
@@ -361,7 +365,8 @@ class StockExitController extends Controller
             ['value' => 'sale_delivery',    'label' => 'Xuất bán hàng (Nợ 632)'],
             ['value' => 'selling_expense',  'label' => 'Chi phí bán hàng (Nợ 6421)'],
             ['value' => 'admin_expense',    'label' => 'Chi phí QLDN (Nợ 6422)'],
-            ['value' => 'internal_use',     'label' => 'Dùng nội bộ (cần cấu hình TK)'],
+            ['value' => 'internal_use',     'label' => 'Dùng nội bộ (chọn TK Nợ)'],
+            ['value' => 'other',            'label' => 'Xuất khác (chọn TK Nợ)'],
         ];
     }
 
@@ -438,7 +443,7 @@ class StockExitController extends Controller
             'purchase_order_ids'      => ['nullable', 'array'],
             'purchase_order_ids.*'    => ['integer', 'exists:purchase_orders,id'],
             'item_usage_type'         => ['required', 'string', 'in:commercial,project'],
-            'issue_purpose'           => ['nullable', 'string', 'in:project_cost,project_transfer,sale_delivery,selling_expense,admin_expense,internal_use'],
+            'issue_purpose'           => ['nullable', 'string', 'in:project_cost,project_transfer,sale_delivery,selling_expense,admin_expense,internal_use,other'],
             'to_warehouse_id'         => ['nullable', 'exists:warehouses,id'],
             'cost_account'            => ['nullable', 'string', 'max:20'],
             'inventory_account'       => ['nullable', 'string', 'max:20'],
@@ -453,9 +458,12 @@ class StockExitController extends Controller
             'items.*.unit_price'      => ['required', 'numeric', 'min:0'],
             'items.*.serial_ids'      => ['sometimes', 'nullable', 'array'],
             'items.*.serial_ids.*'    => ['integer', 'exists:product_serials,id'],
-        ]);
+        ] + \App\Services\Inventory\StockExitManualFields::RULES);
 
         $purpose = $data['issue_purpose'] ?? null;
+        $data    = \App\Services\Inventory\StockExitManualFields::normalize($data, $purpose);
+        [$confirm, $post] = $this->wantsConfirm($request);
+        $warnings = [];
 
         // Nếu items có order_item_id nhưng thiếu order_id header → tự suy ra để tránh
         // trạng thái nửa vời khiến syncDelivery() không chạy đúng (xem OrderService::resolveOrderIdFromItems)
@@ -523,44 +531,59 @@ class StockExitController extends Controller
 
         $poIds = $purpose === 'project_cost' ? array_values(array_unique(array_filter($data['purchase_order_ids'] ?? []))) : [];
 
-        $exit = StockExit::create([
-            'code'              => $data['code'],
-            'warehouse_id'      => $data['warehouse_id'],
-            'to_warehouse_id'   => $purpose === 'project_transfer' ? ($data['to_warehouse_id'] ?? null) : null,
-            'customer_id'       => $data['customer_id'] ?? null,
-            'order_id'          => $data['order_id'] ?? null,
-            'purchase_order_id' => $poIds[0] ?? null,
-            'item_usage_type'   => $data['item_usage_type'],
-            'issue_purpose'     => $data['issue_purpose'] ?? null,
-            'cost_account'      => $data['cost_account'] ?? null,
-            'inventory_account' => $data['inventory_account'] ?? null,
-            'project_id'        => $requiresProject ? ($data['project_id'] ?? null) : ($data['project_id'] ?? null),
-            'created_by'        => auth()->id(),
-            'exit_date'         => $data['exit_date'],
-            'reason'            => $data['reason'] ?? null,
-            'notes'             => $data['notes'] ?? null,
-        ]);
-
-        if ($poIds) {
-            $exit->purchaseOrders()->attach($poIds);
-        }
-
-        foreach ($data['items'] as $itemData) {
-            $exitItem = $exit->items()->create([
-                'product_id'    => $itemData['product_id'],
-                'order_item_id' => in_array($purpose, ['sale_delivery', 'project_cost']) ? ($itemData['order_item_id'] ?? null) : null,
-                'quantity'      => $itemData['quantity'],
-                'unit_price'    => $itemData['unit_price'],
+        try {
+            $exit = DB::transaction(function () use ($data, $purpose, $requiresProject, $poIds, $confirm, $post, &$warnings) {
+            $exit = StockExit::create([
+                'code'              => $data['code'],
+                'warehouse_id'      => $data['warehouse_id'],
+                'to_warehouse_id'   => $purpose === 'project_transfer' ? ($data['to_warehouse_id'] ?? null) : null,
+                'customer_id'       => $data['customer_id'] ?? null,
+                'order_id'          => $data['order_id'] ?? null,
+                'purchase_order_id' => $poIds[0] ?? null,
+                'item_usage_type'   => $data['item_usage_type'],
+                'issue_purpose'     => $data['issue_purpose'] ?? null,
+                'cost_account'      => $data['cost_account'] ?? null,
+                'posting_date'      => $data['posting_date'],
+                'inventory_account' => $data['inventory_account'] ?? null,
+                'project_id'        => $requiresProject ? ($data['project_id'] ?? null) : ($data['project_id'] ?? null),
+                'created_by'        => auth()->id(),
+                'exit_date'         => $data['exit_date'],
+                'reason'            => $data['reason'] ?? null,
+                'notes'             => $data['notes'] ?? null,
             ]);
 
-            if (! empty($itemData['serial_ids'])) {
-                ProductSerial::whereIn('id', $itemData['serial_ids'])
-                    ->update(['stock_exit_item_id' => $exitItem->id]);
+            if ($poIds) {
+                $exit->purchaseOrders()->attach($poIds);
             }
+
+            foreach ($data['items'] as $itemData) {
+                $exitItem = $exit->items()->create([
+                    'product_id'    => $itemData['product_id'],
+                    'order_item_id' => in_array($purpose, ['sale_delivery', 'project_cost']) ? ($itemData['order_item_id'] ?? null) : null,
+                    'quantity'      => $itemData['quantity'],
+                    'unit_price'    => $itemData['unit_price'],
+                    'counter_account_code' => $itemData['counter_account_code'] ?? null,
+                ]);
+
+                if (! empty($itemData['serial_ids'])) {
+                    ProductSerial::whereIn('id', $itemData['serial_ids'])
+                        ->update(['stock_exit_item_id' => $exitItem->id]);
+                }
+            }
+
+                // Lưu & Xác nhận: lỗi xác nhận (tồn kho, kỳ khóa, bút toán...) → rollback cả phiếu
+                if ($confirm) $warnings = $this->stockService->confirmExit($exit->fresh()) ?? [];
+                if ($post) app(VoucherJournalPostingService::class)->postFor('stock_exit', $exit->id);
+                return $exit;
+            });
+        } catch (QueryException $e) {
+            report($e); // lỗi CSDL: không hiện câu SQL cho người dùng
+            return back()->withErrors(['confirm' => 'Lỗi ghi dữ liệu, toàn bộ thao tác đã được hủy. Liên hệ quản trị hệ thống.'])->withInput();
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return back()->withErrors(['confirm' => $e->getMessage()])->withInput();
         }
 
-        return redirect()->route('warehouse.stock-exits.show', $exit)
-            ->with('success', 'Đã tạo phiếu xuất kho.');
+        return $this->afterSave($exit, $confirm, $post, $warnings, 'tạo');
     }
 
     public function show(StockExit $stockExit): Response
@@ -569,11 +592,16 @@ class StockExitController extends Controller
 
         return Inertia::render('Warehouse/StockExits/Show', [
             'hasOrderContract' => $this->orderHasContract($stockExit->order_id),
+            'journalEntries'   => app(VoucherJournalPostingService::class)->listFor('stock_exit', $stockExit->id),
             'exit' => [
                 'id'           => $stockExit->id,
                 'code'         => $stockExit->code,
                 'exit_date'    => $stockExit->exit_date->format('d/m/Y'),
                 'exit_date_raw' => $stockExit->exit_date->format('Y-m-d'),
+                'posting_date' => $stockExit->postingDate()->format('d/m/Y'),
+                'issue_purpose' => $stockExit->issue_purpose,
+                'debit_account' => $this->accountLabel($stockExit->cost_account),
+                'can_recall'   => $stockExit->isRecallable(),
                 'status'       => $stockExit->status->value,
                 'status_label' => $stockExit->status->label(),
                 'was_ever_confirmed' => $stockExit->wasEverConfirmed(),
@@ -610,6 +638,7 @@ class StockExitController extends Controller
                     'source_cost'  => $item->source_cost !== null ? (float) $item->source_cost : null,
                     'total_cost'   => $item->total_cost !== null ? (float) $item->total_cost : null,
                     'cost_source'  => $item->cost_source,
+                    'counter_account' => $this->accountLabel($item->counter_account_code),
                     'total'        => $item->total_cost !== null && (float) $item->total_cost > 0
                                         ? (float) $item->total_cost
                                         : (float) $item->quantity * (float) $item->unit_price,
@@ -651,6 +680,10 @@ class StockExitController extends Controller
                 'project_name'         => $stockExit->project?->name ?? '',
                 'project_code'         => $stockExit->project?->code ?? '',
                 'issue_purpose'        => $stockExit->issue_purpose,
+                'posting_date'         => $stockExit->postingDate()->format('Y-m-d'),
+                'cost_account'         => $stockExit->cost_account,
+                'cost_account_name'    => $this->accountLabel($stockExit->cost_account),
+                'code_locked'          => $stockExit->wasEverConfirmed(),
                 'reason'               => $stockExit->reason,
                 'notes'                => $stockExit->notes,
                 'items'           => $stockExit->items->map(fn ($item) => [
@@ -660,9 +693,12 @@ class StockExitController extends Controller
                     'product_code'    => $item->product?->code ?? '',
                     'product_unit'    => $item->product?->unit ?? '',
                     'has_serial'      => (bool) ($item->product?->has_serial ?? false),
-                    'quantity'        => $item->quantity,
+                    // PG trả decimal dạng "2.00" → rule integer khi lưu lại sẽ báo lỗi; SL phiếu xuất luôn nguyên
+                    'quantity'        => (int) $item->quantity,
                     'unit_price'      => (float) $item->unit_price,
                     'serial_ids'      => $item->serials->pluck('id')->toArray(),
+                    'counter_account_code' => $item->counter_account_code,
+                    'counter_account_name' => $this->accountLabel($item->counter_account_code),
                 ])->values(),
             ],
             'warehouses'    => Warehouse::where('is_active', true)->orderBy('name')->get(['id', 'name']),
@@ -674,7 +710,16 @@ class StockExitController extends Controller
                 'label' => $t->label(),
             ])->all(),
             'issuePurposes' => $this->issuePurposesForDropdown(),
+            'canConfirm'    => auth()->user()->can('warehouse.stock_exits.confirm'),
+            'canPost'       => auth()->user()->can('warehouse.stock_exits.confirm') && VoucherJournalPostingService::canPost(auth()->user()),
         ]);
+    }
+
+    private function accountLabel(?string $code): ?string
+    {
+        if (! $code) return null;
+        $name = \App\Models\AccountCode::where('code', $code)->value('name');
+        return $name ? "{$code} - {$name}" : $code;
     }
 
     public function update(Request $request, StockExit $stockExit): RedirectResponse
@@ -691,7 +736,7 @@ class StockExitController extends Controller
             'purchase_order_ids'      => ['nullable', 'array'],
             'purchase_order_ids.*'    => ['integer', 'exists:purchase_orders,id'],
             'item_usage_type'         => ['required', 'string', 'in:commercial,project'],
-            'issue_purpose'           => ['nullable', 'string', 'in:project_cost,project_transfer,sale_delivery,selling_expense,admin_expense,internal_use'],
+            'issue_purpose'           => ['nullable', 'string', 'in:project_cost,project_transfer,sale_delivery,selling_expense,admin_expense,internal_use,other'],
             'to_warehouse_id'         => ['nullable', 'exists:warehouses,id'],
             'project_id'              => ['nullable', 'exists:projects,id'],
             'exit_date'               => ['required', 'date'],
@@ -704,9 +749,16 @@ class StockExitController extends Controller
             'items.*.unit_price'      => ['required', 'numeric', 'min:0'],
             'items.*.serial_ids'      => ['sometimes', 'nullable', 'array'],
             'items.*.serial_ids.*'    => ['integer', 'exists:product_serials,id'],
-        ]);
+        ] + \App\Services\Inventory\StockExitManualFields::RULES);
 
         $purpose = $data['issue_purpose'] ?? null;
+        $data    = \App\Services\Inventory\StockExitManualFields::normalize($data, $purpose);
+        [$confirm, $post] = $this->wantsConfirm($request);
+        $warnings = [];
+        $everConfirmed = $stockExit->wasEverConfirmed();
+        if ($everConfirmed) {
+            $data['code'] = $stockExit->code; // phiếu đã từng xác nhận (thu hồi để sửa) → giữ nguyên mã
+        }
 
         if (empty($data['order_id'])) {
             $resolved = $this->resolveOrderIdFromItems($data['items']);
@@ -766,13 +818,17 @@ class StockExitController extends Controller
             return back()->withErrors(['items' => implode(' | ', $stockErrors)])->withInput();
         }
 
-        DB::transaction(function () use ($data, $stockExit, $purpose) {
+        try {
+        DB::transaction(function () use ($data, $stockExit, $purpose, $confirm, $post, &$warnings, $everConfirmed) {
             $oldItemIds = $stockExit->items->pluck('id');
             ProductSerial::whereIn('stock_exit_item_id', $oldItemIds)
                 ->update(['stock_exit_item_id' => null]);
-            StockExitItemLotAllocation::whereIn('stock_exit_item_id', $oldItemIds)->delete();
-
-            $stockExit->items()->delete();
+            // Phiếu đã từng xác nhận: giữ ID dòng + lịch sử phân bổ (truy vết movement); phiếu mới: ghi lại toàn bộ như cũ
+            $writer = $everConfirmed ? new \App\Services\Inventory\StockExitItemWriter($stockExit) : null;
+            if (! $writer) {
+                StockExitItemLotAllocation::whereIn('stock_exit_item_id', $oldItemIds)->delete();
+                $stockExit->items()->delete();
+            }
 
             $isProject = in_array($purpose, ['project_cost', 'project_transfer']) || $data['item_usage_type'] === 'project';
             $poIds     = $purpose === 'project_cost' ? array_values(array_unique(array_filter($data['purchase_order_ids'] ?? []))) : [];
@@ -788,6 +844,8 @@ class StockExitController extends Controller
                 'issue_purpose'     => $purpose,
                 'project_id'        => $isProject ? ($data['project_id'] ?? null) : null,
                 'exit_date'         => $data['exit_date'],
+                'posting_date'      => $data['posting_date'],
+                'cost_account'      => $data['cost_account'],
                 'reason'            => $data['reason'] ?? null,
                 'notes'             => $data['notes'] ?? null,
             ]);
@@ -795,22 +853,78 @@ class StockExitController extends Controller
             $stockExit->purchaseOrders()->sync($poIds);
 
             foreach ($data['items'] as $itemData) {
-                $exitItem = $stockExit->items()->create([
+                $attrs = [
                     'product_id'    => $itemData['product_id'],
                     'order_item_id' => in_array($purpose, ['sale_delivery', 'project_cost']) ? ($itemData['order_item_id'] ?? null) : null,
                     'quantity'      => $itemData['quantity'],
                     'unit_price'    => $itemData['unit_price'],
-                ]);
+                    'counter_account_code' => $itemData['counter_account_code'] ?? null,
+                ];
+                $exitItem = $writer ? $writer->put($attrs) : $stockExit->items()->create($attrs);
 
                 if (! empty($itemData['serial_ids'])) {
                     ProductSerial::whereIn('id', $itemData['serial_ids'])
                         ->update(['stock_exit_item_id' => $exitItem->id]);
                 }
             }
-        });
+            $writer?->finish();
 
-        return redirect()->route('warehouse.stock-exits.show', $stockExit)
-            ->with('success', 'Đã cập nhật phiếu xuất kho.');
+            if ($confirm) $warnings = $this->stockService->confirmExit($stockExit->fresh()) ?? [];
+            if ($post) app(VoucherJournalPostingService::class)->postFor('stock_exit', $stockExit->id);
+        });
+        } catch (QueryException $e) {
+            report($e); // lỗi CSDL: không hiện câu SQL cho người dùng
+            return back()->withErrors(['confirm' => 'Lỗi ghi dữ liệu, toàn bộ thao tác đã được hủy. Liên hệ quản trị hệ thống.'])->withInput();
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return back()->withErrors(['confirm' => $e->getMessage()])->withInput();
+        }
+
+        return $this->afterSave($stockExit, $confirm, $post, $warnings, 'cập nhật');
+    }
+
+    /** Thông báo sau lưu; giữ cảnh báo đồng bộ đơn hàng (confirmExit trả về) giống nút Xác nhận riêng. */
+    private function afterSave(StockExit $exit, bool $confirm, bool $post, array $warnings, string $verb): RedirectResponse
+    {
+        $msg = $post ? "Đã {$verb}, xác nhận và ghi sổ phiếu xuất kho."
+            : ($confirm ? "Đã {$verb} và xác nhận phiếu xuất kho." : ($verb === 'tạo' ? 'Đã lưu nháp phiếu xuất kho.' : 'Đã cập nhật phiếu xuất kho.'));
+        $redirect = redirect()->route('warehouse.stock-exits.show', $exit);
+
+        return $warnings
+            ? $redirect->with('warning', $msg . ' Cảnh báo: ' . implode(' | ', $warnings))
+            : $redirect->with('success', $msg);
+    }
+
+    /**
+     * [confirm, post]: "Lưu & Xác nhận" cần quyền xác nhận phiếu;
+     * "Lưu, xác nhận & ghi sổ" cần thêm quyền ghi sổ bút toán — không tự ghi sổ thay người không có quyền.
+     */
+    private function wantsConfirm(Request $request): array
+    {
+        $post = $request->boolean('post');
+        if (! $post && ! $request->boolean('confirm')) return [false, false];
+        abort_unless($request->user()->can('warehouse.stock_exits.confirm'), 403, 'Bạn không có quyền xác nhận phiếu xuất kho.');
+        abort_if($post && ! VoucherJournalPostingService::canPost($request->user()), 403, 'Bạn không có quyền ghi sổ bút toán.');
+        return [true, $post];
+    }
+
+    /** Thu hồi phiếu xuất đã xác nhận về nháp để sửa (chỉ mục đích không gắn đơn bán / dự án). */
+    public function recall(StockExit $stockExit): RedirectResponse
+    {
+        // Thu hồi đảo bút toán ĐÃ GHI SỔ → cần cùng mức quyền với ghi sổ
+        $hasPosted = \App\Models\JournalEntry::where('reference_type', 'stock_exit')->where('reference_id', $stockExit->id)
+            ->where('status', 'posted')->whereRaw("description NOT LIKE 'Đảo:%'")->exists();
+        if ($hasPosted && ! VoucherJournalPostingService::canPost(auth()->user())) {
+            return back()->with('error', 'Bút toán của phiếu đã ghi sổ — cần quyền ghi sổ bút toán (kế toán) để thu hồi phiếu.');
+        }
+
+        try {
+            $this->stockService->recallExit($stockExit);
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('warehouse.stock-exits.edit', $stockExit)
+            ->with('success', 'Đã thu hồi phiếu xuất về nháp — kho, giá vốn và bút toán đã được đảo. Sửa xong bấm Lưu & Xác nhận.');
     }
 
     public function pdf(StockExit $stockExit)

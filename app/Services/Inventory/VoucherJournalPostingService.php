@@ -1,0 +1,79 @@
+<?php
+
+namespace App\Services\Inventory;
+
+use App\Models\JournalEntry;
+use App\Models\User;
+use App\Services\AccountingService;
+use RuntimeException;
+
+/**
+ * MANUAL_INVENTORY_TRANSACTION_V1 — "Lưu, xác nhận & ghi sổ" + hiển thị bút toán liên quan của phiếu kho.
+ * Ghi sổ tái dùng AccountingService::markPosted (cùng logic với nút Duyệt trên màn bút toán).
+ * Gọi BÊN TRONG transaction xác nhận phiếu → ghi sổ lỗi thì rollback cả phiếu, kho, giá vốn, bút toán.
+ */
+class VoucherJournalPostingService
+{
+    private const STATUS = [
+        'draft'    => ['Nháp (chờ ghi sổ)', 'gray'],
+        'posted'   => ['Đã ghi sổ', 'green'],
+        'reversed' => ['Đã đảo', 'red'],
+        'voided'   => ['Đã hủy', 'red'],
+    ];
+
+    public function __construct(private AccountingService $accounting) {}
+
+    /** Ghi sổ đòi hỏi đúng quyền như duyệt bút toán ở màn Kế toán (route + controller). */
+    public static function canPost(?User $user): bool
+    {
+        return $user !== null
+            && $user->can('accounting.journals.post')
+            && $user->can('accounting.manage');
+    }
+
+    /**
+     * Ghi sổ mọi bút toán nháp còn hiệu lực của chứng từ. Không có bút toán nào → lỗi
+     * (để người dùng biết phiếu không phát sinh bút toán, dùng "Lưu & Xác nhận").
+     */
+    public function postFor(string $refType, int $refId): int
+    {
+        $drafts = $this->active($refType, $refId)->where('status', 'draft')->lockForUpdate()->get();
+        $posted = $this->active($refType, $refId)->where('status', 'posted')->exists();
+
+        if ($drafts->isEmpty() && ! $posted) {
+            throw new RuntimeException('Phiếu không phát sinh bút toán (giá trị bằng 0 hoặc nghiệp vụ không hạch toán) — dùng "Lưu & Xác nhận".');
+        }
+        foreach ($drafts as $entry) {
+            $entry->load('lines');
+            if ($entry->lines->isEmpty() || ! $entry->isBalanced()) {
+                throw new RuntimeException("Bút toán {$entry->code} không cân hoặc không có dòng — không thể ghi sổ.");
+            }
+            $this->accounting->markPosted($entry);
+        }
+
+        return $drafts->count();
+    }
+
+    /** Danh sách bút toán liên quan (kể cả đã đảo/hủy) để hiển thị trên trang chi tiết phiếu. */
+    public function listFor(string $refType, int $refId): array
+    {
+        return JournalEntry::where('reference_type', $refType)->where('reference_id', $refId)
+            ->withSum('lines', 'debit')->orderBy('id')->get()
+            ->map(fn (JournalEntry $e) => [
+                'id'           => $e->id,
+                'code'         => $e->code,
+                'entry_date'   => $e->entry_date?->format('Y-m-d'),
+                'description'  => $e->description,
+                'status'       => $e->status,
+                'status_label' => self::STATUS[$e->status][0] ?? $e->status,
+                'status_color' => self::STATUS[$e->status][1] ?? 'gray',
+                'total'        => (float) $e->lines_sum_debit,
+            ])->all();
+    }
+
+    private function active(string $refType, int $refId)
+    {
+        return JournalEntry::where('reference_type', $refType)->where('reference_id', $refId)
+            ->whereRaw("description NOT LIKE 'Đảo:%'");
+    }
+}

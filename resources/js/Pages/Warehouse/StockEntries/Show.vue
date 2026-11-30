@@ -126,6 +126,10 @@
             <p class="font-medium text-gray-900 mt-0.5">{{ entry.entry_date }}</p>
           </div>
           <div>
+            <span class="text-gray-500">Ngày hạch toán</span>
+            <p class="font-medium text-gray-900 mt-0.5">{{ entry.posting_date }}</p>
+          </div>
+          <div>
             <span class="text-gray-500">Kho</span>
             <p class="font-medium text-gray-900 mt-0.5">{{ entry.warehouse ?? '—' }}</p>
           </div>
@@ -257,7 +261,9 @@
             <template v-for="item in entry.items" :key="item.id">
               <tr class="hover:bg-gray-50">
                 <td class="px-5 py-3 font-mono text-xs text-gray-700">{{ item.product_code }}</td>
-                <td class="px-5 py-3 font-medium text-gray-900">{{ item.product_name }}</td>
+                <td class="px-5 py-3 font-medium text-gray-900">{{ item.product_name }}
+                  <p v-if="item.counter_account_code" class="text-xs font-normal text-gray-500">TK Có: {{ item.counter_account_code }}</p>
+                </td>
                 <td class="px-5 py-3 text-gray-600">{{ item.unit }}</td>
                 <td class="px-5 py-3 text-right text-gray-600">{{ item.quantity.toLocaleString('vi-VN') }}</td>
                 <td class="px-5 py-3 text-right text-gray-600">{{ formatVnd(item.unit_price) }}</td>
@@ -293,6 +299,8 @@
           </tfoot>
         </table>
       </div>
+
+      <VoucherJournalPanel :entries="journalEntries" />
     </div>
   </AppLayout>
 </template>
@@ -302,9 +310,10 @@ import { computed, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Components/Layout/AppLayout.vue';
 import StatusBadge from '@/Components/Shared/StatusBadge.vue';
+import VoucherJournalPanel from '@/Components/Shared/VoucherJournalPanel.vue';
 import { useCurrency } from '@/composables/useCurrency';
 
-const props = defineProps({ entry: Object });
+const props = defineProps({ entry: Object, journalEntries: { type: Array, default: () => [] } });
 
 const { formatVnd } = useCurrency();
 const showReverseModal = ref(false);

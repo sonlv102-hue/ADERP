@@ -36,6 +36,10 @@
             class="px-4 py-2 border border-orange-300 text-orange-700 rounded-lg text-sm font-medium hover:bg-orange-50">
             Hủy phiếu
           </button>
+          <button v-if="exit.status === 'confirmed' && exit.can_recall" @click="recallExit" class="erp-btn-secondary"
+            title="Đảo kho, giá vốn và bút toán, đưa phiếu về nháp để sửa (giữ nguyên mã phiếu)">
+            Thu hồi để sửa
+          </button>
           <button v-if="isAdmin && exit.status === 'confirmed'" @click="openEditDateModal"
             class="flex items-center gap-1.5 px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-700 hover:bg-gray-50">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -150,6 +154,14 @@
             <p class="font-medium text-gray-900 mt-0.5">{{ exit.exit_date }}</p>
           </div>
           <div>
+            <span class="text-gray-500">Ngày hạch toán</span>
+            <p class="font-medium text-gray-900 mt-0.5">{{ exit.posting_date }}</p>
+          </div>
+          <div v-if="exit.debit_account">
+            <span class="text-gray-500">TK Nợ chung</span>
+            <p class="font-medium text-gray-900 mt-0.5">{{ exit.debit_account }}</p>
+          </div>
+          <div>
             <span class="text-gray-500">Kho</span>
             <p class="font-medium text-gray-900 mt-0.5">{{ exit.warehouse?.name ?? '—' }}</p>
           </div>
@@ -223,6 +235,7 @@
                 <td class="px-5 py-3 text-gray-600">
                   {{ formatVnd(item.source_cost ?? item.unit_price) }}
                   <span v-if="item.cost_source" class="ml-1 text-xs text-gray-400 uppercase">({{ item.cost_source }})</span>
+                  <p v-if="item.counter_account" class="text-xs text-gray-500 mt-0.5">TK Nợ: {{ item.counter_account }}</p>
                 </td>
                 <td class="px-5 py-3 font-medium text-gray-900">{{ formatVnd(item.total) }}</td>
               </tr>
@@ -257,6 +270,8 @@
           </tfoot>
         </table>
       </div>
+
+      <VoucherJournalPanel :entries="journalEntries" />
     </div>
   </AppLayout>
 </template>
@@ -266,11 +281,13 @@ import { computed, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Components/Layout/AppLayout.vue';
 import StatusBadge from '@/Components/Shared/StatusBadge.vue';
+import VoucherJournalPanel from '@/Components/Shared/VoucherJournalPanel.vue';
 import { useCurrency } from '@/composables/useCurrency';
 
 const props = defineProps({
   exit: Object,
   hasOrderContract: { type: Boolean, default: true },
+  journalEntries: { type: Array, default: () => [] },
 });
 
 const { formatVnd } = useCurrency();
@@ -305,6 +322,11 @@ const cancelExit = () => {
     ? 'Hủy phiếu đã xác nhận sẽ đảo ngược tồn kho và bút toán giá vốn. Xác nhận?'
     : 'Xác nhận hủy phiếu xuất kho?';
   if (confirm(msg)) router.post(route('warehouse.stock-exits.cancel', props.exit.id));
+};
+const recallExit = () => {
+  if (confirm('Thu hồi phiếu về nháp để sửa? Hệ thống sẽ đảo tồn kho, giá vốn và bút toán của phiếu (giữ nguyên mã). Sau khi sửa cần xác nhận lại.')) {
+    router.post(route('warehouse.stock-exits.recall', props.exit.id));
+  }
 };
 const doDelete   = () => {
   showDeleteModal.value = false;

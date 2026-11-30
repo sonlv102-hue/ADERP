@@ -1,0 +1,161 @@
+{
+  "deployed_at": "30/11/2026",
+  "summary": "Hướng dẫn lập phiếu nhập kho khác, xuất kho khác và xuất dùng nội bộ: chọn tài khoản đối ứng, ngày hạch toán, xem trước bút toán, ba cách lưu phiếu và cách thu hồi để sửa hoặc hủy phiếu.",
+  "notes": [
+    "Giá trị xuất kho luôn theo giá vốn bình quân của hệ thống. Chưa có chế độ nhập tay giá trị xuất.",
+    "Chưa áp dụng quy tắc VAT riêng và quy tắc nhập kho đơn giá 0 cho nghiệp vụ nhập/xuất khác; các quy tắc này đang chờ kế toán duyệt.",
+    "Giữ nguyên phiếu XK-0045 ở trạng thái Nháp. Hướng dẫn này không thay đổi nội dung nghiệm thu V7-A.",
+    "Bút toán của phiếu đã ghi sổ, khi thu hồi hoặc hủy, được đảo bằng một bút toán đảo ghi ngày thực hiện thao tác (hôm nay), không xóa bút toán cũ.",
+    "Nút mở màn hình nghiệp vụ chỉ hiện khi tài khoản có quyền màn hình đó."
+  ],
+  "changes": [
+    {
+      "before": "Xuất kho chỉ có các mục đích cố định; \"Dùng nội bộ\" không chọn được TK Nợ.",
+      "after": "Thêm mục đích \"Xuất khác (chọn TK Nợ)\". \"Dùng nội bộ\" cũng cho chọn TK Nợ. Có thể chọn TK chung cho cả phiếu và TK riêng cho từng dòng."
+    },
+    {
+      "before": "Nhập kho khác chỉ có một TK Có cho cả phiếu.",
+      "after": "Có thể chọn TK Có riêng cho từng dòng; bút toán gom theo từng TK."
+    },
+    {
+      "before": "Bút toán phiếu kho luôn ghi theo ngày chứng từ.",
+      "after": "Thêm \"Ngày hạch toán\" (mặc định bằng ngày chứng từ). Bút toán ghi theo ngày hạch toán; kỳ kế toán được kiểm tra cho cả hai ngày."
+    },
+    {
+      "before": "Phải lưu nháp rồi mở phiếu để xác nhận; bút toán chờ kế toán ghi sổ ở màn Bút toán.",
+      "after": "Có 3 nút: Lưu nháp, Lưu & Xác nhận, Lưu, xác nhận & ghi sổ (chỉ hiện với người có quyền ghi sổ)."
+    },
+    {
+      "before": "Phiếu xuất khác/dùng nội bộ đã xác nhận chỉ hủy được, không sửa được.",
+      "after": "Có nút \"Thu hồi để sửa\": hệ thống đảo kho, giá vốn và bút toán; giữ nguyên số phiếu và lịch sử."
+    }
+  ],
+  "groups": [
+    {
+      "key": "a",
+      "title": "A. Nhập kho khác",
+      "items": [
+        {
+          "code": "HD-1",
+          "title": "Lập phiếu nhập kho khác",
+          "path": "Kho → Nhập kho → Nhập kho thủ công",
+          "steps": [
+            "Chọn loại \"Nhập khác\", kho nhập, ngày chứng từ.",
+            "Ngày hạch toán tự lấy bằng ngày chứng từ; chỉ đổi khi cần ghi sổ vào ngày khác (hệ thống cảnh báo nếu khác tháng).",
+            "Chọn \"TK đối ứng chung (bên Có)\", ví dụ 711 hàng biếu tặng, 3381 hàng thừa chờ xử lý, 4111 góp vốn, 154 vật tư thu hồi không gắn dự án.",
+            "Nếu từng dòng có TK Có khác nhau: tích \"Tùy chỉnh TK Có theo từng dòng\" và chọn TK ở cột \"TK Có của dòng\". Dòng để trống dùng TK chung.",
+            "Nhập sản phẩm, số lượng, đơn giá chưa VAT."
+          ],
+          "expected": "Bút toán dự kiến: Nợ TK kho (1561…) / Có TK đối ứng đã chọn. Nợ 1561 / Có 154 không bắt buộc chọn dự án và không ghi giảm chi phí dở dang của dự án.",
+          "note": "Không chọn được TK kho 15x (trừ 154), TK 331 (dùng phiếu nhập mua NCC) hoặc TK 131 trên phiếu nhập khác. TK phải là TK chi tiết đang sử dụng.",
+          "links": [{ "label": "Mở Nhập kho thủ công", "route": "warehouse.stock-entries.manual.create" }]
+        }
+      ]
+    },
+    {
+      "key": "b",
+      "title": "B. Xuất kho khác và dùng nội bộ",
+      "items": [
+        {
+          "code": "HD-2",
+          "title": "Lập phiếu xuất khác / xuất dùng nội bộ",
+          "path": "Kho → Xuất kho → Tạo phiếu xuất",
+          "steps": [
+            "Chọn mục đích \"Xuất khác (chọn TK Nợ)\" hoặc \"Dùng nội bộ (chọn TK Nợ)\".",
+            "Chọn \"TK Nợ chung\", ví dụ 6422 chi phí quản lý, 6421 chi phí bán hàng, 811 chi phí khác, 1381 tài sản thiếu chờ xử lý, 632.",
+            "Nếu từng dòng có TK Nợ khác nhau: tích \"Tùy chỉnh TK Nợ theo từng dòng hàng\" và chọn TK cho dòng đó.",
+            "Kiểm tra ngày hạch toán (mặc định bằng ngày xuất)."
+          ],
+          "expected": "Bút toán dự kiến: Nợ TK đã chọn / Có TK kho, giá trị = số lượng × giá vốn bình quân hiện tại.",
+          "note": "TK 131 bắt buộc chọn khách hàng. Xuất cho dự án ghi vào TK 154 phải dùng mục đích \"Xuất dùng cho dự án\" để ghi nhận chi phí dở dang đúng dự án.",
+          "links": [{ "label": "Mở Tạo phiếu xuất", "route": "warehouse.stock-exits.create" }]
+        },
+        {
+          "code": "HD-3",
+          "title": "Xem trước bút toán và biến động tồn kho",
+          "path": "Khung \"Bút toán và biến động tồn kho dự kiến\" cuối form phiếu",
+          "steps": [
+            "Bấm \"Xem trước\" (hoặc \"Tính lại\" sau khi sửa phiếu).",
+            "Đọc các cảnh báo màu vàng/đỏ (kỳ khóa, sai TK, không đủ tồn, xuất hết tồn còn chênh lệch giá trị)."
+          ],
+          "expected": "Bảng bút toán hiện trạng thái Cân; bảng tồn kho hiện tồn trước/sau theo số lượng và giá trị. Xem trước không lưu gì vào hệ thống.",
+          "note": "Số liệu xem trước là dự kiến; giá vốn chính thức được tính tại thời điểm xác nhận."
+        }
+      ]
+    },
+    {
+      "key": "c",
+      "title": "C. Ba cách lưu phiếu",
+      "items": [
+        {
+          "code": "HD-4",
+          "title": "Lưu nháp / Lưu & Xác nhận / Lưu, xác nhận & ghi sổ",
+          "steps": [
+            "Lưu nháp: chỉ lưu phiếu, chưa ảnh hưởng tồn kho và sổ sách.",
+            "Lưu & Xác nhận: ghi biến động kho, tính giá vốn và tạo bút toán ở trạng thái Nháp để kế toán duyệt ghi sổ.",
+            "Lưu, xác nhận & ghi sổ: như trên và ghi sổ bút toán ngay. Nút chỉ hiện với người có đồng thời quyền xác nhận phiếu kho và quyền ghi sổ bút toán."
+          ],
+          "expected": "Nếu bất kỳ bước nào lỗi (kỳ khóa, thiếu tồn, sai TK, ghi sổ lỗi) thì toàn bộ thao tác bị hủy: phiếu không được lưu, tồn kho và sổ sách không thay đổi; lỗi hiện trên form.",
+          "note": "Trang chi tiết phiếu có khung \"Bút toán kế toán liên quan\" cho biết trạng thái Chờ ghi sổ / Đã ghi sổ và mở được bút toán."
+        }
+      ]
+    },
+    {
+      "key": "d",
+      "title": "D. Sửa và hủy phiếu đã xác nhận",
+      "items": [
+        {
+          "code": "HD-5",
+          "title": "Thu hồi phiếu xuất để sửa",
+          "path": "Chi tiết phiếu xuất đã xác nhận → nút \"Thu hồi để sửa\"",
+          "steps": [
+            "Bấm \"Thu hồi để sửa\": hệ thống trả hàng về kho, hoàn giá vốn và đảo bút toán (bút toán đã ghi sổ được đảo, bút toán nháp được bỏ).",
+            "Sửa số lượng, TK, ngày chứng từ hoặc ngày hạch toán rồi bấm Lưu & Xác nhận (hoặc Lưu, xác nhận & ghi sổ)."
+          ],
+          "expected": "Số phiếu giữ nguyên; chỉ còn một bút toán hiệu lực; lịch sử bút toán cũ và bút toán đảo vẫn được lưu.",
+          "note": "Chỉ áp dụng cho xuất khác, dùng nội bộ, chi phí bán hàng, chi phí quản lý và phiếu không gắn đơn bán. Phiếu xuất bán hàng, xuất dự án, điều chuyển: dùng Hủy phiếu. Bị chặn nếu kỳ của ngày chứng từ hoặc ngày hạch toán đã khóa, hoặc serial đã thay đổi trạng thái.",
+          "links": [{ "label": "Mở Xuất kho", "route": "warehouse.stock-exits.index" }]
+        },
+        {
+          "code": "HD-6",
+          "title": "Thu hồi phiếu nhập để sửa",
+          "path": "Chi tiết phiếu nhập đã xác nhận → nút \"Thu hồi để sửa\"",
+          "steps": [
+            "Bấm \"Thu hồi để sửa\", sửa phiếu rồi xác nhận lại như phiếu mới."
+          ],
+          "expected": "Số phiếu giữ nguyên, chỉ còn một bút toán hiệu lực.",
+          "note": "Bị chặn nếu hàng của phiếu đã được xuất ở giao dịch phát sinh sau (giá vốn các phiếu xuất đó đã tính theo phiếu nhập này). Khi đó cần hủy các phiếu xuất liên quan trước. Hệ thống không tự tính lại giá vốn lịch sử.",
+          "links": [{ "label": "Mở Nhập kho", "route": "warehouse.stock-entries.index" }]
+        },
+        {
+          "code": "HD-7",
+          "title": "Hủy phiếu",
+          "steps": [
+            "Mở phiếu đã xác nhận, bấm \"Hủy phiếu\"."
+          ],
+          "expected": "Hàng được trả về / trừ khỏi kho bằng biến động đảo, bút toán được đảo. Phiếu đã từng xác nhận không xóa được, chỉ hủy."
+        }
+      ]
+    },
+    {
+      "key": "e",
+      "title": "E. Phân quyền (dành cho quản trị)",
+      "items": [
+        {
+          "code": "HD-8",
+          "title": "Quyền cần cấp cho kế toán",
+          "path": "Quản trị → Vai trò & quyền",
+          "steps": [
+            "Xem phiếu: \"warehouse.stock_entries.view\", \"warehouse.stock_exits.view\".",
+            "Lập và sửa phiếu nhập thủ công: \"warehouse.stock_entries.create_manual\"; xác nhận, thu hồi, hủy phiếu nhập: \"warehouse.stock_entries.confirm\".",
+            "Lập phiếu xuất: \"warehouse.stock_exits.create\"; sửa phiếu nháp: \"warehouse.stock_exits.update\"; xác nhận, thu hồi, hủy phiếu xuất: \"warehouse.stock_exits.confirm\".",
+            "Ghi sổ ngay khi lưu: thêm \"accounting.journals.post\" và \"accounting.manage\".",
+            "Xem và mở bút toán liên quan: \"accounting.view\" và \"accounting.journals.view\"."
+          ],
+          "expected": "Người không có quyền ghi sổ không thấy nút \"Lưu, xác nhận & ghi sổ\"; hệ thống từ chối nếu gửi yêu cầu ghi sổ.",
+          "note": "Quản trị viên cấp quyền theo đúng người phụ trách. Hệ thống không tự cấp quyền."
+        }
+      ]
+    }
+  ]
+}

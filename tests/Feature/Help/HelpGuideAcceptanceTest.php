@@ -74,7 +74,9 @@ class HelpGuideAcceptanceTest extends TestCase
 
         $viewer = $this->userWith(['help.view']);
         $this->actingAs($viewer)->get(route('help.index'))->assertOk()
-            ->assertInertia(fn (Assert $p) => $p->component('Help/Index')->has('guides', 0));
+            // help.view chỉ thấy hướng dẫn thao tác (manual-inventory), không thấy hồ sơ nghiệm thu V7-A
+            ->assertInertia(fn (Assert $p) => $p->component('Help/Index')->has('guides', 1)
+                ->where('guides.0.key', 'manual-inventory')->where('guides.0.progress', null));
         $this->actingAs($viewer)->get(route('help.show', self::G))->assertForbidden();
         $this->actingAs($viewer)->get(route('help.show', 'khong-ton-tai'))->assertNotFound();
     }

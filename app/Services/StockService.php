@@ -40,14 +40,16 @@ class StockService
         private ProjectWipService $wip,
         private AvcoService $avco,
         private OrderService $orderService,
+        private \App\Services\Inventory\InventoryJournalLines $journalLines = new \App\Services\Inventory\InventoryJournalLines(),
     ) {}
+
     public function confirmEntry(StockEntry $entry): void
     {
         if ($entry->status !== StockEntryStatus::Draft) {
             throw new RuntimeException('Chỉ có thể xác nhận phiếu ở trạng thái nháp.');
         }
 
-        $this->assertStockPeriodOpen($entry->entry_date, "xác nhận phiếu nhập {$entry->code}");
+        $this->assertVoucherPeriodsOpen($entry->entry_date, $entry->postingDate(), "xác nhận phiếu nhập {$entry->code}");
 
         // Re-validate against PO to prevent over-receipt from multiple drafts
         if ($entry->purchase_order_id) {
@@ -197,7 +199,7 @@ class StockService
             return;
         }
 
-        $this->assertStockPeriodOpen($entry->entry_date, "hủy phiếu nhập {$entry->code}");
+        $this->assertVoucherPeriodsOpen($entry->entry_date, $entry->postingDate(), "hủy phiếu nhập {$entry->code}");
 
         // Confirmed: kiểm tra không có serial nào đã rời kho
         $entry->load('items.serials');
@@ -284,7 +286,7 @@ class StockService
             throw new RuntimeException('Chỉ có thể thu hồi phiếu đã xác nhận.');
         }
 
-        $this->assertStockPeriodOpen($entry->entry_date, "thu hồi phiếu nhập {$entry->code}");
+        $this->assertVoucherPeriodsOpen($entry->entry_date, $entry->postingDate(), "thu hồi phiếu nhập {$entry->code}");
 
         // Kiểm tra không có serial nào đã rời kho
         $entry->load('items.serials');
@@ -362,6 +364,15 @@ class StockService
      * V7-A: chứng từ kho thuộc kỳ kế toán đã đóng/khóa → không cho xác nhận/hủy/thu hồi
      * (trước đây phiếu không gắn dự án vẫn được xác nhận, chỉ bút toán lỗi ngầm).
      */
+    /** Kiểm tra khóa kỳ cho cả ngày chứng từ (kho) và ngày hạch toán (bút toán) nếu khác nhau. */
+    private function assertVoucherPeriodsOpen($docDate, $postingDate, string $action): void
+    {
+        $this->assertStockPeriodOpen($docDate, $action);
+        if ($postingDate && Carbon::parse($postingDate)->toDateString() !== Carbon::parse($docDate)->toDateString()) {
+            $this->assertStockPeriodOpen($postingDate, $action . ' (ngày hạch toán)');
+        }
+    }
+
     private function assertStockPeriodOpen($date, string $action): void
     {
         try {
@@ -485,7 +496,7 @@ class StockService
             throw new RuntimeException('Chỉ có thể xác nhận phiếu ở trạng thái nháp.');
         }
 
-        $this->assertStockPeriodOpen($exit->exit_date, "xác nhận phiếu xuất {$exit->code}");
+        $this->assertVoucherPeriodsOpen($exit->exit_date, $exit->postingDate(), "xác nhận phiếu xuất {$exit->code}");
 
         $warnings = [];
 
@@ -762,7 +773,7 @@ class StockService
         foreach ($exit->items as $item) {
             $currentStock = StockMovement::where('product_id', $item->product_id)->sum('quantity');
             if ($currentStock <= $threshold) {
-                dispatch(new NotifyLowStockJob($item->product_id, (int) $currentStock));
+                dispatch(new NotifyLowStockJob($item->product_id, (int) $currentStock))->afterCommit();
             }
         }
 
@@ -791,7 +802,7 @@ class StockService
             return;
         }
 
-        $this->assertStockPeriodOpen($exit->exit_date, "hủy phiếu xuất {$exit->code}");
+        $this->assertVoucherPeriodsOpen($exit->exit_date, $exit->postingDate(), "hủy phiếu xuất {$exit->code}");
 
         // Confirmed: kiểm tra đơn hàng liên kết có hóa đơn chưa hủy không (bỏ qua khi admin force)
         if (!$adminForce && $exit->order_id) {
@@ -819,8 +830,52 @@ class StockService
         }
         } // end !$adminForce guard
 
-        DB::transaction(function () use ($exit) {
-            $this->lockAndAssertStatus($exit, [StockExitStatus::Confirmed], 'Phiếu xuất đã được xử lý bởi thao tác khác, không thể hủy lại.');
+        $this->reverseConfirmedExit($exit, StockExitStatus::Cancelled);
+
+        Cache::forget('dashboard.stock_overview');
+        Cache::forget('dashboard.stats');
+    }
+
+    /**
+     * Thu hồi phiếu xuất đã xác nhận về NHÁP để chỉnh sửa (giữ mã, lịch sử, liên kết).
+     * Chỉ cho mục đích không gắn đơn bán / dự án / điều chuyển (StockExit::RECALLABLE_PURPOSES).
+     * Đảo kho + AVCO + bút toán trong 1 transaction giống hủy phiếu; xác nhận lại sẽ tính giá vốn theo thời điểm đó.
+     */
+    public function recallExit(StockExit $exit): void
+    {
+        if ($exit->status !== StockExitStatus::Confirmed) {
+            throw new RuntimeException('Chỉ có thể thu hồi phiếu xuất đã xác nhận.');
+        }
+        if (! $exit->isRecallable()) {
+            throw new RuntimeException('Phiếu xuất gắn đơn hàng bán / dự án / điều chuyển kho không thu hồi để sửa được — hãy hủy phiếu và lập phiếu mới.');
+        }
+        $this->assertVoucherPeriodsOpen($exit->exit_date, $exit->postingDate(), "thu hồi phiếu xuất {$exit->code}");
+
+        $exit->load('items.serials');
+        foreach ($exit->items as $item) {
+            foreach ($item->serials as $serial) {
+                if ($serial->status !== SerialStatus::Sold) {
+                    throw new RuntimeException(
+                        "Không thể thu hồi: serial [{$serial->serial_number}] đang ở trạng thái \"{$serial->status->label()}\", không thể hoàn về kho."
+                    );
+                }
+            }
+        }
+
+        $this->reverseConfirmedExit($exit, StockExitStatus::Draft);
+
+        Cache::forget('dashboard.stock_overview');
+        Cache::forget('dashboard.stats');
+    }
+
+    /** Đảo toàn bộ nghiệp vụ của phiếu xuất đã xác nhận → trạng thái $target (Cancelled = hủy, Draft = thu hồi để sửa). */
+    private function reverseConfirmedExit(StockExit $exit, StockExitStatus $target): void
+    {
+        $recall = $target === StockExitStatus::Draft;
+        $note   = $recall ? "Thu hồi phiếu xuất kho {$exit->code} để chỉnh sửa" : "Hủy phiếu xuất kho {$exit->code}";
+
+        DB::transaction(function () use ($exit, $target, $recall, $note) {
+            $this->lockAndAssertStatus($exit, [StockExitStatus::Confirmed], 'Phiếu xuất đã được xử lý bởi thao tác khác.');
             $exit->load('items.serials'); // đọc lại dòng hàng sau khi khóa
 
             // A1: xác định phần AVCO cần hoàn TRƯỚC khi void allocations (dùng cho dữ liệu legacy)
@@ -836,7 +891,7 @@ class StockService
                 ->where('source_id', $exit->id)
                 ->update(['journal_entry_id' => null]);
 
-            $this->accounting->reverseOrDelete('stock_exit', $exit->id, "Hủy phiếu xuất kho {$exit->code}");
+            $this->accounting->reverseOrDelete('stock_exit', $exit->id, $note);
 
             // Void lot allocations và hoàn issued_qty
             $allocations = StockExitItemLotAllocation::where('stock_exit_id', $exit->id)
@@ -866,7 +921,7 @@ class StockService
                     'source_id'      => $exit->id,
                     'source_item_id' => $item->id,
                     'created_by'     => auth()->id(),
-                    'notes'          => "Hủy phiếu xuất kho {$exit->code}",
+                    'notes'          => $note,
                     'project_id'     => $item->project_id,
                     'unit_cost'      => $item->source_cost,
                     'amount'         => $item->total_cost,
@@ -902,11 +957,14 @@ class StockService
                 $this->orderService->reverseDelivery($exit);
             }
 
-            $exit->update(['status' => StockExitStatus::Cancelled]);
+            if ($recall) {
+                // Giá vốn sẽ được tính lại khi xác nhận lại; lịch sử giữ trên stock_movements + bút toán đảo
+                $exit->items()->update(['source_cost' => null, 'total_cost' => null, 'cost_source' => null,
+                    'avco_qty' => null, 'avco_amount' => null]);
+            }
+            $exit->update(['status' => $target]);
         });
 
-        Cache::forget('dashboard.stock_overview');
-        Cache::forget('dashboard.stats');
     }
 
     /**
@@ -996,65 +1054,18 @@ class StockService
     private function postEntryJournal(StockEntry $entry): void
     {
         $entry->load('items.product');
-        // Phiếu từ PO: NCC lấy theo PO. Phiếu thủ công: NCC lưu trên phiếu (có thể null với "nhập khác").
-        $supplierId = $entry->purchase_order_id
-            ? DB::table('purchase_orders')->where('id', $entry->purchase_order_id)->value('supplier_id')
-            : $entry->supplier_id;
-        $supplier = $supplierId ? \App\Models\Supplier::find($supplierId) : null;
-        $lines = [];
-
-        foreach ($entry->items as $item) {
-            $unitExclTax = (float) ($item->unit_price ?? $item->product?->cost_price ?? 0);
-            $taxRate     = (float) ($item->tax_rate ?? 10);
-
-            $lineExclTax = $unitExclTax * $item->quantity;
-            $lineTax     = $item->tax_amount !== null ? (float) $item->tax_amount : $lineExclTax * $taxRate / 100;
-            $lineInclTax = $lineExclTax + $lineTax;
-
-            $exclRounded = (int) round($lineExclTax);
-            $taxRounded  = (int) round($lineTax);
-
-            if ($exclRounded > 0) {
-                $lines[] = ['account' => $this->postEntryInventoryAccount($item), 'debit' => $exclRounded, 'credit' => 0,
-                            'description' => "Nhập kho {$item->product?->name}"];
-            }
-            if ($taxRounded > 0) {
-                $lines[] = ['account' => AccountingSettings::get('vat_input_account', '1331'), 'debit' => $taxRounded, 'credit' => 0,
-                            'description' => "Thuế GTGT đầu vào {$item->product?->name}"];
-            }
-        }
-
-        if (empty($lines)) return;
-
-        // Cr TK phải trả NCC = tổng các dòng Nợ đã round — đảm bảo bút toán luôn cân bằng
-        $totalCredit = array_sum(array_column($lines, 'debit'));
-        if ($totalCredit <= 0) return;
+        ['lines' => $lines, 'total' => $total] = $this->journalLines->entry($entry);
+        if ($total <= 0) return;
 
         if ($entry->isManualProjectReturn()) {
-            $this->postProjectReturnJournal($entry, $lines, $totalCredit);
+            $this->postProjectReturnJournal($entry, $lines, $total);
             return;
-        }
-
-        // Phiếu nhập thủ công dạng "nhập khác" (Có 711/3381/411...) — không qua công nợ NCC
-        if ($entry->isManual() && !$entry->isManualPurchase()) {
-            $lines[] = ['account' => $entry->credit_account_code, 'debit' => 0, 'credit' => $totalCredit,
-                        'description' => "Nhập kho khác - phiếu {$entry->code}"];
-        } else {
-            if (!$supplier) {
-                throw new \RuntimeException(
-                    "Phiếu nhập kho {$entry->code} không xác định được nhà cung cấp. Không thể tạo bút toán."
-                );
-            }
-            $lines[] = ['account' => $entry->isManualPurchase() ? $entry->credit_account_code : $supplier->getPayableAccount(),
-                        'debit' => 0, 'credit' => $totalCredit,
-                        'description'  => "Phải trả NCC - phiếu {$entry->code}",
-                        'partner_type' => 'supplier', 'partner_id' => $supplierId];
         }
 
         // V7-A (L3): bắt buộc có bút toán — lỗi hạch toán → rollback xác nhận phiếu (không còn nuốt lỗi như tryPost)
         $this->accounting->postRequired(
             "Nhập kho hàng hóa {$entry->code}",
-            Carbon::parse($entry->entry_date),
+            Carbon::parse($entry->postingDate()),
             $lines, 'stock_entry', $entry->id, 'inbound'
         );
     }
@@ -1068,13 +1079,10 @@ class StockService
         $project = Project::find($entry->project_id)
             ?? throw new RuntimeException("Phiếu nhập {$entry->code} chưa chọn dự án nguồn.");
 
-        $lines[] = ['account' => $entry->credit_account_code, 'debit' => 0, 'credit' => $total,
-                    'description' => "Nhập lại vật tư từ dự án {$project->code} - phiếu {$entry->code}",
-                    'project_id'  => $project->id];
-
+        // $lines đã gồm dòng Có 154 (project_id) do InventoryJournalLines dựng
         $je = $this->accounting->post(
             "Nhập lại vật tư từ dự án {$project->code} - {$entry->code}",
-            Carbon::parse($entry->entry_date), $lines, 'stock_entry', $entry->id, true
+            Carbon::parse($entry->postingDate()), $lines, 'stock_entry', $entry->id, true
         );
 
         ProjectWipEntry::create([
@@ -1095,64 +1103,6 @@ class StockService
     private function removeProjectReturnWip(StockEntry $entry): void
     {
         ProjectWipEntry::where('source_type', StockEntry::class)->where('source_id', $entry->id)->delete();
-    }
-
-    private function postEntryInventoryAccount(StockEntryItem $item): string
-    {
-        // Ưu tiên line_type từ PO item nếu có
-        if ($item->purchase_order_item_id) {
-            $lineType = \App\Models\PurchaseOrderItem::where('id', $item->purchase_order_item_id)
-                ->value('line_type');
-            $mapped = match($lineType) {
-                'material'    => '1521',
-                'tool'        => '1531',
-                'fixed_asset' => AccountingSettings::get('fixed_asset_account', '2111'),
-                default       => null, // goods → dùng product.inventory_account bên dưới
-            };
-            if ($mapped !== null) return $mapped;
-        }
-
-        $product = $item->product ?? Product::find($item->product_id);
-        return $product?->inventory_account
-            ?? AccountingSettings::get('default_inventory_account', '1561');
-    }
-
-    private function resolveInventoryAccount(int $productId, StockExit $exit): string
-    {
-        $product = Product::find($productId);
-        return $product?->inventory_account
-            ?? $exit->inventory_account
-            ?? AccountingSettings::get('default_inventory_account', '1561');
-    }
-
-    private function resolveDebitAccount(StockExit $exit): string
-    {
-        if ($exit->cost_account) {
-            return $exit->cost_account;
-        }
-
-        $purpose = $exit->issue_purpose;
-
-        // Backward compat: nếu chưa set issue_purpose thì dùng item_usage_type
-        if (!$purpose) {
-            return $exit->item_usage_type === ItemUsageType::Project
-                ? AccountingSettings::get('project_wip_account', '154')
-                : AccountingSettings::get('default_cogs_account', '632');
-        }
-
-        return match($purpose) {
-            'project_cost'     => AccountingSettings::get('project_wip_account', '154'),
-            'project_transfer' => throw new RuntimeException(
-                "project_transfer không tạo bút toán — không gọi resolveDebitAccount."
-            ),
-            'sale_delivery'    => AccountingSettings::get('default_cogs_account', '632'),
-            'selling_expense'  => AccountingSettings::get('selling_expense_account', '6421'),
-            'admin_expense'    => AccountingSettings::get('admin_expense_account', '6422'),
-            'internal_use'     => throw new RuntimeException(
-                "Xuất kho mục đích internal_use phải cấu hình cost_account."
-            ),
-            default => throw new RuntimeException("issue_purpose '{$purpose}' không hợp lệ."),
-        };
     }
 
     /**
@@ -1178,9 +1128,7 @@ class StockService
 
     private function isProjectScopedExit(StockExit $exit): bool
     {
-        // project_transfer chỉ tạo stock movements, không tạo N154/WIP — không tính là "project scoped" cho JE
-        return $exit->issue_purpose === 'project_cost'
-            || ($exit->item_usage_type === ItemUsageType::Project && $exit->issue_purpose !== 'project_transfer');
+        return $this->journalLines->isProjectScopedExit($exit);
     }
 
     private function isProjectTransfer(StockExit $exit): bool
@@ -1190,71 +1138,26 @@ class StockService
 
     private function postExitJournal(StockExit $exit): void
     {
-        // Điều chuyển kho dự án không tạo bút toán kế toán
-        if ($this->isProjectTransfer($exit)) {
-            return;
-        }
-
         $exit->load('items.product');
 
-        $debitAccount = $this->resolveDebitAccount($exit);
-        $isProject    = $this->isProjectScopedExit($exit);
-        $projectId    = $isProject ? $exit->project_id : null;
-
-        $totalCogs = 0;
-        $lines     = [];
-
-        foreach ($exit->items as $item) {
-            // Ưu tiên dùng cost đã tính bởi AVCO/FIFO (kể cả 0 — hàng tặng kèm allow_zero_cost),
-            // chỉ fallback về product cost_price khi cost_source chưa được tính (null).
+        // Ưu tiên cost đã tính bởi AVCO/FIFO (kể cả 0 — hàng tặng kèm allow_zero_cost);
+        // chỉ fallback về product cost_price (chưa VAT) khi cost_source chưa được tính (null).
+        $costOf = function ($item): float {
             if ($item->cost_source !== null) {
-                $cogs = (float) $item->total_cost;
-            } else {
-                $vatRate     = (float) ($item->product?->vat_percent ?? 10);
-                $costInclTax = (float) ($item->product?->cost_price ?? 0);
-                $divisor     = $vatRate > 0 ? (1 + $vatRate / 100) : 1;
-                $cogs        = ($costInclTax / $divisor) * (float)$item->quantity;
+                return (float) $item->total_cost;
             }
-            $totalCogs += $cogs;
-
-            $inventoryAccount = $this->resolveInventoryAccount($item->product_id, $exit);
-
-            if ($cogs > 0) {
-                $lines[] = [
-                    'account'     => $debitAccount,
-                    'debit'       => (int) round($cogs),
-                    'credit'      => 0,
-                    'description' => $isProject
-                        ? "CP vật tư dự án {$item->product?->name}"
-                        : "Giá vốn {$item->product?->name}",
-                    'project_id'  => $projectId,
-                ];
-                $lines[] = [
-                    'account'     => $inventoryAccount,
-                    'debit'       => 0,
-                    'credit'      => (int) round($cogs),
-                    'description' => "Xuất kho {$item->product?->name}",
-                    'project_id'  => $projectId,
-                ];
-            }
-        }
-
-        if ($totalCogs <= 0 || empty($lines)) return;
-
-        $description = match($exit->issue_purpose) {
-            'project_cost'    => "Xuất vật tư dự án {$exit->code}",
-            'selling_expense' => "Chi phí bán hàng {$exit->code}",
-            'admin_expense'   => "Chi phí QLDN {$exit->code}",
-            default           => $isProject
-                ? "Xuất vật tư dự án {$exit->code}"
-                : "Giá vốn hàng bán {$exit->code}",
+            $vatRate = (float) ($item->product?->vat_percent ?? 10);
+            $divisor = $vatRate > 0 ? (1 + $vatRate / 100) : 1;
+            return ((float) ($item->product?->cost_price ?? 0) / $divisor) * (float) $item->quantity;
         };
+        ['lines' => $lines, 'total' => $total, 'project' => $isProject] = $this->journalLines->exit($exit, $costOf);
+        if ($total <= 0 || empty($lines)) return; // gồm cả điều chuyển kho dự án (không tạo bút toán)
 
         // V7-A (L3): mọi phiếu xuất đều fail-fast (thiếu TK / kỳ đóng → exception → rollback toàn bộ),
         // idempotent: phiếu đã có bút toán hiệu lực thì không tạo trùng.
         $journalEntry = $this->accounting->postRequired(
-            $description,
-            Carbon::parse($exit->exit_date),
+            $this->journalLines->exitDescription($exit, $isProject),
+            Carbon::parse($exit->postingDate()),
             $lines, 'stock_exit', $exit->id, 'outbound'
         );
 
