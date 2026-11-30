@@ -150,7 +150,7 @@ class StockEntryController extends Controller
 
         $data = $request->validate([
             'purchase_order_id'   => ['required', 'exists:purchase_orders,id'],
-            'code'                => ['required', 'string', 'unique:stock_entries,code'],
+            'code'                => ['required', 'string', 'unique:stock_entries,code', new \App\Rules\DocumentCodeNotIssued('NK-')],
             'entry_date'          => ['required', 'date'],
             'notes'               => ['nullable', 'string'],
             'items'               => ['required', 'array', 'min:1'],
@@ -337,7 +337,7 @@ class StockEntryController extends Controller
         }
 
         $data = $request->validate([
-            'code'                => ['required', 'string', Rule::unique('stock_entries', 'code')->ignore($stockEntry->id)],
+            'code'                => ['required', 'string', Rule::unique('stock_entries', 'code')->ignore($stockEntry->id), new \App\Rules\DocumentCodeNotIssued('NK-', $stockEntry->id)],
             'entry_date'          => ['required', 'date'],
             'notes'               => ['nullable', 'string'],
             'items'               => ['required', 'array', 'min:1'],
@@ -457,6 +457,7 @@ class StockEntryController extends Controller
                 'code' => $stockEntry->code,
                 'entry_date' => $stockEntry->entry_date->format('d/m/Y'),
                 'status' => $stockEntry->status->value,
+                'was_ever_confirmed' => $stockEntry->wasEverConfirmed(),
                 'status_label' => $stockEntry->status->label(),
                 'status_color' => $stockEntry->status->color(),
                 'warehouse' => $stockEntry->warehouse->name,
@@ -569,6 +570,13 @@ class StockEntryController extends Controller
     {
         if (!in_array($stockEntry->status, [StockEntryStatus::Draft, StockEntryStatus::Cancelled])) {
             return back()->with('error', 'Chỉ có thể xóa phiếu ở trạng thái nháp hoặc đã hủy.');
+        }
+
+        // V7-A: phiếu đã từng xác nhận không được xóa vật lý — giữ ở trạng thái Hủy để bảo toàn lịch sử
+        if ($stockEntry->wasEverConfirmed()) {
+            return back()->with('error',
+                "Không thể xóa phiếu {$stockEntry->code}: phiếu đã từng được xác nhận (có biến động kho/bút toán). " .
+                'Phiếu được giữ lại để lưu lịch sử — nếu không dùng nữa, hãy Hủy phiếu.');
         }
 
         $purchaseOrderId = $stockEntry->purchase_order_id;

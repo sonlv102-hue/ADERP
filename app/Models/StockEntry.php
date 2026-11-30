@@ -38,6 +38,16 @@ class StockEntry extends Model
     }
 
     /** @deprecated Dùng nextCode() thay thế — an toàn hơn với concurrent requests */
+    /**
+     * V7-A: phiếu đã từng xác nhận (có biến động kho — biến động chỉ bị void, không bao giờ xóa —
+     * hoặc có bút toán) → không được xóa vật lý; chỉ giữ ở trạng thái Hủy để bảo toàn lịch sử.
+     */
+    public function wasEverConfirmed(): bool
+    {
+        return StockMovement::where('source_type', static::class)->where('source_id', $this->id)->exists()
+            || JournalEntry::where('reference_type', 'stock_entry')->where('reference_id', $this->id)->exists();
+    }
+
     public static function generateCode(): string
     {
         return static::nextCode();

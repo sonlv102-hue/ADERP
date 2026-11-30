@@ -2,44 +2,49 @@
 
 namespace App\Models\Concerns;
 
-use Illuminate\Support\Facades\DB;
+use App\Services\DocumentCodeRegistry;
 
 /**
- * Trait GeneratesCode
- *
- * Cung cấp generateCode() an toàn với concurrent requests bằng cách
- * dùng advisory lock (PostgreSQL) hoặc GET_LOCK (MySQL) để đảm bảo
- * chỉ 1 process tạo code tại một thời điểm cho mỗi model.
+ * Trait GeneratesCode — mã chứng từ tự động, không bao giờ cấp lại mã đã phát hành (V7-A).
  *
  * Cách dùng trong Model:
  *   use GeneratesCode;
  *   protected static string $codePrefix = 'DH-';
  *   protected static int $codePad = 4;
  *
- * Sau đó gọi: static::nextCode() thay vì tự implement.
+ * - nextCode(): mã gợi ý để hiển thị trên form (không tiêu số).
+ * - claimCode(): cấp mã ngay (tiêu số, an toàn đồng thời) — dùng khi server tự đặt mã.
+ * - Khi lưu: mã được đăng ký vào issued_document_codes (UNIQUE) → mã đã phát hành cho chứng từ
+ *   khác (kể cả chứng từ đã xóa trước đây) bị từ chối bằng ValidationException trên field "code".
  */
 trait GeneratesCode
 {
-    /**
-     * Sinh mã tiếp theo một cách an toàn với concurrent requests.
-     * Sử dụng SELECT ... FOR UPDATE trên chính bảng của model để lock.
-     */
+    public static function bootGeneratesCode(): void
+    {
+        static::creating(function ($model) {
+            if (blank($model->code)) {
+                $model->code = static::claimCode();
+            }
+        });
+
+        static::created(function ($model) {
+            DocumentCodeRegistry::register(static::$codePrefix, (string) $model->code, (int) $model->getKey());
+        });
+
+        static::updated(function ($model) {
+            if ($model->wasChanged('code')) {
+                DocumentCodeRegistry::register(static::$codePrefix, (string) $model->code, (int) $model->getKey());
+            }
+        });
+    }
+
     public static function nextCode(): string
     {
-        $prefix = static::$codePrefix;
-        $pad    = static::$codePad ?? 4;
+        return DocumentCodeRegistry::preview(static::$codePrefix, static::$codePad ?? 4);
+    }
 
-        // Dùng FOR UPDATE để lock row cuối — ngăn 2 request đọc cùng giá trị
-        $last = static::lockForUpdate()
-            ->orderByDesc('id')
-            ->value('code');
-
-        if ($last && str_starts_with($last, $prefix)) {
-            $num = ((int) substr($last, strlen($prefix))) + 1;
-        } else {
-            $num = 1;
-        }
-
-        return $prefix . str_pad($num, $pad, '0', STR_PAD_LEFT);
+    public static function claimCode(): string
+    {
+        return DocumentCodeRegistry::next(static::$codePrefix, static::$codePad ?? 4);
     }
 }

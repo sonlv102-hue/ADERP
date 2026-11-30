@@ -127,7 +127,7 @@ class ManualStockEntryController extends Controller
         $data = $request->validate([
             'kind'                => ['required', 'in:purchase,project_return,other'],
             'project_id'          => ['nullable', 'required_if:kind,project_return', 'exists:projects,id'],
-            'code'                => ['required', 'string', 'max:50', Rule::unique('stock_entries', 'code')->ignore($entry?->id)],
+            'code'                => ['required', 'string', 'max:50', Rule::unique('stock_entries', 'code')->ignore($entry?->id), new \App\Rules\DocumentCodeNotIssued('NK-', $entry?->id)],
             'entry_date'          => ['required', 'date'],
             'warehouse_id'        => ['required', 'exists:warehouses,id'],
             'supplier_id'         => ['nullable', 'required_if:kind,purchase', 'exists:suppliers,id'],

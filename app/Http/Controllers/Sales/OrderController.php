@@ -149,7 +149,7 @@ class OrderController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'code'                        => ['required', 'string', 'unique:orders,code'],
+            'code'                        => ['required', 'string', 'unique:orders,code', new \App\Rules\DocumentCodeNotIssued('DH-')],
             'customer_id'                 => ['required', 'exists:customers,id'],
             'quotation_id'                => ['nullable', 'exists:quotations,id'],
             'supplementary_for_order_id'  => ['nullable', 'exists:orders,id'],

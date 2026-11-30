@@ -273,9 +273,9 @@ class StockExitConfirmChainTest extends TestCase
         $this->assertEquals(OrderStatus::Completed, $order->fresh()->status, 'Order phải là Completed khi xuất đủ.');
     }
 
-    // ── TC4: sale_delivery không có order → tryPost, không throw ──────────────
+    // ── TC4 (V7-A/L3): hạch toán bắt buộc thất bại → KHÔNG được báo xác nhận thành công ──
 
-    public function test_tc4_sale_delivery_without_order_uses_trypost_non_blocking(): void
+    public function test_tc4_sale_delivery_journal_failure_rolls_back_confirm(): void
     {
         // Non-project path dùng SUM(stock_movements) → cần seed movement thật
         StockMovement::create([
@@ -304,13 +304,22 @@ class StockExitConfirmChainTest extends TestCase
         ]);
 
         $exit = $exit->fresh('items.product', 'items.serials');
+        $balanceBefore = InventoryBalance::where('product_id', $this->product->id)->where('warehouse_id', $this->warehouse->id)->first();
 
-        // Xóa TK 632 → tryPost() nuốt FK violation, exit vẫn Confirmed
+        // Xóa TK 632 → bút toán không tạo được → toàn bộ xác nhận phải rollback
         AccountCode::where('code', '632')->delete();
 
-        // Không được throw (non-blocking)
-        $warnings = $this->svc->confirmExit($exit);
-        $this->assertEquals(StockExitStatus::Confirmed, $exit->fresh()->status, 'sale_delivery phải Confirmed dù JE fail.');
+        try {
+            $this->svc->confirmExit($exit);
+            $this->fail('Phải throw khi bút toán bắt buộc thất bại.');
+        } catch (\Throwable $e) {
+            // expected
+        }
+
+        $this->assertEquals(StockExitStatus::Draft, $exit->fresh()->status, 'Phiếu phải giữ Nháp khi JE fail.');
+        $this->assertSame(0, StockMovement::where('source_type', StockExit::class)->where('source_id', $exit->id)->count());
+        $balanceAfter = InventoryBalance::where('product_id', $this->product->id)->where('warehouse_id', $this->warehouse->id)->first();
+        $this->assertEquals((float) $balanceBefore->qty_on_hand, (float) $balanceAfter->qty_on_hand, 'AVCO không được thay đổi.');
     }
 
     // ── TC5: exit.order_id = NULL nhưng item có order_item_id → vẫn phải sync ──

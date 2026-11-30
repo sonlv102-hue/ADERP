@@ -73,7 +73,7 @@ class QuotationService
 
         return DB::transaction(function () use ($quotation) {
             $order = Order::create([
-                'code'         => Order::generateCode(),
+                'code'         => Order::claimCode(), // V7-A: server tự cấp mã → tiêu số ngay, an toàn đồng thời
                 'customer_id'  => $quotation->customer_id,
                 'quotation_id' => $quotation->id,
                 'order_date'   => now()->toDateString(),

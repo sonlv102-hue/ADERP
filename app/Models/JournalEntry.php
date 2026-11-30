@@ -27,11 +27,36 @@ class JournalEntry extends Model
         'voided_at', 'voided_by', 'void_reason', 'period_close_batch_id',
         'edited_by_user', 'edit_reason', 'original_lines',
         'supplier_id', 'purchase_contract_id', 'purchase_order_id', 'supplier_prepayment_id',
+        'first_posted_at',
     ];
+
+    protected static function booted(): void
+    {
+        // V7-A: dấu "đã từng ghi sổ" không bị xóa khi unpost → chặn xóa vật lý bút toán đã từng posted
+        static::saving(function (JournalEntry $je) {
+            if ($je->status === 'posted' && $je->first_posted_at === null) {
+                $je->first_posted_at = $je->posted_at ?? now();
+            }
+        });
+
+        // V7-A: mã BT- đã phát hành không bao giờ cấp lại (mã cố định như SDDK không quản lý ở đây)
+        static::created(function (JournalEntry $je) {
+            if (str_starts_with((string) $je->code, 'BT-')) {
+                \App\Services\DocumentCodeRegistry::register('BT-', $je->code, $je->id);
+            }
+        });
+    }
+
+    /** Bút toán đã từng được ghi sổ (kể cả đã thu hồi về nháp sau đó). */
+    public function wasEverPosted(): bool
+    {
+        return $this->first_posted_at !== null || $this->status === 'posted';
+    }
 
     protected $casts = [
         'entry_date'                   => 'date',
         'posted_at'                    => 'datetime',
+        'first_posted_at'              => 'datetime',
         'voided_at'                    => 'datetime',
         'is_auto'                      => 'boolean',
         'exclude_from_period_movement' => 'boolean',
@@ -121,15 +146,15 @@ class JournalEntry extends Model
         };
     }
 
+    /** Cấp mã BT- mới (tiêu số, an toàn đồng thời, không bao giờ cấp lại mã đã phát hành). */
     public static function generateCode(): string
     {
-        $year = now()->year;
-        $last = static::whereYear('created_at', $year)
-            ->where('code', 'like', "BT-{$year}%")
-            ->orderByDesc('code')
-            ->value('code');
+        return \App\Services\DocumentCodeRegistry::next('BT-' . now()->year);
+    }
 
-        $seq = $last ? ((int) substr($last, -4)) + 1 : 1;
-        return sprintf('BT-%d%04d', $year, $seq);
+    /** Mã BT- gợi ý để hiển thị trên form (không tiêu số). */
+    public static function previewCode(): string
+    {
+        return \App\Services\DocumentCodeRegistry::preview('BT-' . now()->year);
     }
 }

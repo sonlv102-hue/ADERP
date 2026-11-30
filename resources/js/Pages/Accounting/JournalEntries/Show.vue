@@ -62,17 +62,10 @@
           </button>
 
           <!-- Xóa nháp -->
-          <button v-if="entry.status === 'draft' && can('accounting.manage')"
+          <button v-if="entry.status === 'draft' && !entry.was_ever_posted && can('accounting.manage')"
             @click="showDeleteDraftModal = true"
             class="text-sm px-3 py-1.5 border border-red-300 text-red-600 rounded-lg hover:bg-red-50">
             Xóa
-          </button>
-
-          <!-- Xóa đã hủy: chỉ admin -->
-          <button v-if="entry.status === 'voided' && hasRole('admin')"
-            @click="showDeleteVoidedModal = true"
-            class="text-sm px-3 py-1.5 border border-red-300 text-red-600 rounded-lg hover:bg-red-50">
-            Xóa vĩnh viễn
           </button>
 
           <!-- Thu hồi hạch toán: posted + period not locked -->
@@ -105,12 +98,6 @@
               Hủy cặp bút toán
             </button>
             <span v-else class="text-xs text-gray-400 italic">Kỳ đã khóa sổ</span>
-            <!-- Xóa vĩnh viễn bút toán đã đảo: chỉ admin -->
-            <button v-if="hasRole('admin')"
-              @click="showDeleteReversedModal = true"
-              class="text-sm px-3 py-1.5 border border-red-300 text-red-600 rounded-lg hover:bg-red-50">
-              Xóa vĩnh viễn
-            </button>
           </template>
         </div>
       </div>

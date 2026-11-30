@@ -10,6 +10,9 @@ use RuntimeException;
 
 class AvcoService
 {
+    /** Chênh lệch giá trị tồn (đ) được coi là sai số làm tròn khi tồn kho về 0. */
+    public const ROUNDING_TOLERANCE = 1.0;
+
     public function getBalance(int $productId, int $warehouseId): ?InventoryBalance
     {
         return InventoryBalance::where('product_id', $productId)
@@ -107,6 +110,17 @@ class AvcoService
         $exitValue = $avgCost * $qty;
         $newQty    = round($onHand - $qty, 3);
 
+        // V7-A: xuất hết hàng mà còn giá trị dư vượt sai số làm tròn → chặn, không âm thầm xóa giá trị.
+        $residual = (float) $balance->value_on_hand - $exitValue;
+        if ($newQty <= 0 && abs($residual) > self::ROUNDING_TOLERANCE) {
+            $code = Product::where('id', $productId)->value('code') ?? "ID {$productId}";
+            throw new RuntimeException(
+                "Xuất hết tồn sản phẩm [{$code}] tại kho ID {$warehouseId} sẽ để lại chênh lệch giá trị " .
+                number_format($residual, 0, ',', '.') . 'đ (giá trị tồn ' . number_format((float) $balance->value_on_hand, 0, ',', '.') .
+                'đ, giá trị xuất ' . number_format($exitValue, 0, ',', '.') . 'đ). Cần kế toán đối chiếu và điều chỉnh tồn kho trước khi xuất.'
+            );
+        }
+
         $balance->update([
             'qty_on_hand'   => $newQty,
             // Hết hàng → giá trị về 0 (tránh dư số lẻ do làm tròn); còn hàng → chặn âm do làm tròn
@@ -139,6 +153,18 @@ class AvcoService
 
         $newQty   = round($onHand - $qty, 3);
         $newValue = round((float) $balance->value_on_hand - $qty * $unitCost, 2);
+
+        // V7-A (L2): hết hàng nhưng còn chênh lệch giá trị (hàng đã xuất theo giá bình quân khác giá nhập gốc)
+        // → trước đây phần chênh lệch bị xóa âm thầm. Nay chặn để kế toán xử lý, chỉ bỏ qua sai số làm tròn.
+        if ($newQty <= 0 && abs($newValue) > self::ROUNDING_TOLERANCE) {
+            throw new RuntimeException(
+                "Không thể đảo phiếu nhập cho sản phẩm [{$code()}] tại kho ID {$warehouseId}: sau khi đảo, tồn kho về 0 " .
+                'nhưng còn chênh lệch giá trị ' . number_format($newValue, 0, ',', '.') . 'đ ' .
+                '(hàng của phiếu đã được xuất theo giá bình quân khác giá nhập gốc). ' .
+                'Hệ thống không tự xóa khoản chênh lệch này — vui lòng liên hệ kế toán để điều chỉnh giá vốn trước.'
+            );
+        }
+
         if ($newQty > 0 && $newValue < -0.5) {
             throw new RuntimeException(
                 "Đảo phiếu nhập theo giá gốc làm giá trị tồn AVCO của [{$code()}] âm ({$newValue}). " .

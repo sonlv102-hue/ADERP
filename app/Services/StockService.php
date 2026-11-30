@@ -47,6 +47,8 @@ class StockService
             throw new RuntimeException('Chỉ có thể xác nhận phiếu ở trạng thái nháp.');
         }
 
+        $this->assertStockPeriodOpen($entry->entry_date, "xác nhận phiếu nhập {$entry->code}");
+
         // Re-validate against PO to prevent over-receipt from multiple drafts
         if ($entry->purchase_order_id) {
             $po = PurchaseOrder::with('items')->find($entry->purchase_order_id);
@@ -195,6 +197,8 @@ class StockService
             return;
         }
 
+        $this->assertStockPeriodOpen($entry->entry_date, "hủy phiếu nhập {$entry->code}");
+
         // Confirmed: kiểm tra không có serial nào đã rời kho
         $entry->load('items.serials');
         foreach ($entry->items as $item) {
@@ -280,6 +284,8 @@ class StockService
             throw new RuntimeException('Chỉ có thể thu hồi phiếu đã xác nhận.');
         }
 
+        $this->assertStockPeriodOpen($entry->entry_date, "thu hồi phiếu nhập {$entry->code}");
+
         // Kiểm tra không có serial nào đã rời kho
         $entry->load('items.serials');
         foreach ($entry->items as $item) {
@@ -350,6 +356,19 @@ class StockService
 
         Cache::forget('dashboard.stock_overview');
         Cache::forget('dashboard.stats');
+    }
+
+    /**
+     * V7-A: chứng từ kho thuộc kỳ kế toán đã đóng/khóa → không cho xác nhận/hủy/thu hồi
+     * (trước đây phiếu không gắn dự án vẫn được xác nhận, chỉ bút toán lỗi ngầm).
+     */
+    private function assertStockPeriodOpen($date, string $action): void
+    {
+        try {
+            $this->accounting->assertPeriodOpen(Carbon::parse($date));
+        } catch (\RuntimeException $e) {
+            throw new RuntimeException("Không thể {$action}: " . $e->getMessage());
+        }
     }
 
     /**
@@ -465,6 +484,8 @@ class StockService
         if ($exit->status !== StockExitStatus::Draft) {
             throw new RuntimeException('Chỉ có thể xác nhận phiếu ở trạng thái nháp.');
         }
+
+        $this->assertStockPeriodOpen($exit->exit_date, "xác nhận phiếu xuất {$exit->code}");
 
         $warnings = [];
 
@@ -770,6 +791,8 @@ class StockService
             return;
         }
 
+        $this->assertStockPeriodOpen($exit->exit_date, "hủy phiếu xuất {$exit->code}");
+
         // Confirmed: kiểm tra đơn hàng liên kết có hóa đơn chưa hủy không (bỏ qua khi admin force)
         if (!$adminForce && $exit->order_id) {
             $hasActiveInvoice = \App\Models\Invoice::where('order_id', $exit->order_id)
@@ -1028,7 +1051,8 @@ class StockService
                         'partner_type' => 'supplier', 'partner_id' => $supplierId];
         }
 
-        $this->accounting->tryPost(
+        // V7-A (L3): bắt buộc có bút toán — lỗi hạch toán → rollback xác nhận phiếu (không còn nuốt lỗi như tryPost)
+        $this->accounting->postRequired(
             "Nhập kho hàng hóa {$entry->code}",
             Carbon::parse($entry->entry_date),
             $lines, 'stock_entry', $entry->id, 'inbound'
@@ -1226,26 +1250,16 @@ class StockService
                 : "Giá vốn hàng bán {$exit->code}",
         };
 
-        if ($isProject) {
-            // Project exits: fail-fast — thiếu TK hoặc kỳ đóng → exception → rollback toàn bộ
-            $journalEntry = $this->accounting->post(
-                $description,
-                Carbon::parse($exit->exit_date),
-                $lines,
-                'stock_exit', $exit->id,
-                true, // isAuto
-            );
-        } else {
-            // Non-project: tryPost() — non-blocking, có thể retry qua AccountingPostingJob
-            $journalEntry = $this->accounting->tryPost(
-                $description,
-                Carbon::parse($exit->exit_date),
-                $lines, 'stock_exit', $exit->id, 'outbound'
-            );
-        }
+        // V7-A (L3): mọi phiếu xuất đều fail-fast (thiếu TK / kỳ đóng → exception → rollback toàn bộ),
+        // idempotent: phiếu đã có bút toán hiệu lực thì không tạo trùng.
+        $journalEntry = $this->accounting->postRequired(
+            $description,
+            Carbon::parse($exit->exit_date),
+            $lines, 'stock_exit', $exit->id, 'outbound'
+        );
 
-        // Tạo WIP entry nếu xuất cho dự án
-        if ($isProject && $journalEntry) {
+        // Tạo WIP entry nếu xuất cho dự án — chỉ khi bút toán vừa được tạo (tránh WIP trùng khi chạy lại)
+        if ($isProject && $journalEntry->wasRecentlyCreated) {
             $exit->load('items');
             foreach ($exit->items as $item) {
                 $this->wip->createFromStockExitItem($exit, $item, $journalEntry->id);

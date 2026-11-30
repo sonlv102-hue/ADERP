@@ -182,7 +182,16 @@ class AccountingService
             ->first();
 
         if ($entry) {
-            if ($entry->status === 'draft') {
+            if ($entry->status === 'draft' && $entry->wasEverPosted()) {
+                // V7-A: bút toán đã từng ghi sổ (bị thu hồi về nháp) → hủy, giữ lại lịch sử thay vì xóa vật lý
+                $this->checkPeriodOpen(Carbon::parse($entry->entry_date));
+                $entry->update([
+                    'status'      => 'voided',
+                    'voided_at'   => now(),
+                    'voided_by'   => auth()->id(),
+                    'void_reason' => $reason,
+                ]);
+            } elseif ($entry->status === 'draft') {
                 $entry->lines()->delete();
                 $entry->delete();
             } else {
@@ -527,6 +536,59 @@ class AccountingService
             Log::warning("AccountingService::tryPost [{$sourceType}#{$sourceId}/{$postingType}]: {$e->getMessage()}");
             return null;
         }
+    }
+
+    /**
+     * V7-A (L3): hạch toán BẮT BUỘC cho chứng từ (kho...) — lỗi thì throw để transaction của chứng từ
+     * rollback (không bao giờ "xác nhận thành công" mà thiếu bút toán), và idempotent:
+     * nếu chứng từ đã có bút toán hiệu lực (draft/posted, không phải bút toán đảo) thì trả về bút toán đó.
+     * Vẫn ghi accounting_posting_jobs như tryPost() để các màn theo dõi/audit hiện có dùng được.
+     */
+    public function postRequired(
+        string $description,
+        CarbonInterface $date,
+        array $lines,
+        string $sourceType,
+        int $sourceId,
+        string $postingType,
+        bool $isAuto = true,
+    ): JournalEntry {
+        $existing = JournalEntry::where('reference_type', $sourceType)
+            ->where('reference_id', $sourceId)
+            ->whereIn('status', ['posted', 'draft'])
+            ->whereRaw("description NOT LIKE 'Đảo:%'")
+            ->lockForUpdate()
+            ->first();
+
+        $entry = $existing ?? $this->post($description, $date, $lines, $sourceType, $sourceId, $isAuto);
+
+        $job = AccountingPostingJob::firstOrNew([
+            'source_type'  => $sourceType,
+            'source_id'    => $sourceId,
+            'posting_type' => $postingType,
+        ]);
+        $job->fill([
+            'description'      => $description,
+            'posting_date'     => $date->toDateString(),
+            'lines'            => $lines,
+            'status'           => AccountingPostingStatus::Posted,
+            'journal_entry_id' => $entry->id,
+            'error_code'       => null,
+            'error_message'    => null,
+            'posted_at'        => now(),
+            'created_by'       => $job->created_by ?? auth()->id() ?? 1,
+        ]);
+        $job->attempts = ($job->attempts ?? 0) + 1;
+        $job->last_attempted_at = now();
+        $job->save();
+
+        return $entry;
+    }
+
+    /** V7-A: chặn nghiệp vụ (kho...) thuộc kỳ kế toán đã đóng/khóa — dùng trước khi tạo biến động. */
+    public function assertPeriodOpen(CarbonInterface $date): void
+    {
+        $this->checkPeriodOpen($date);
     }
 
     /**

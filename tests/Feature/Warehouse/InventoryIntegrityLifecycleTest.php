@@ -203,28 +203,28 @@ class InventoryIntegrityLifecycleTest extends TestCase
         $this->assertInvariant();
     }
 
-    // ─── 5. Hủy rồi xóa: không hoàn trùng ────────────────────────────────────
+    // ─── 5. Hủy rồi xóa: V7-A chặn xóa vật lý phiếu đã từng xác nhận, không hoàn trùng ─────
 
-    public function test_cancel_then_delete_exit_does_not_double_restore(): void
+    public function test_cancel_then_delete_exit_is_blocked_and_does_not_double_restore(): void
     {
         $this->entry(5, 200000);
         $x = $this->confirmedExit(5, 'project_cost', $this->project->id);
         $this->svc->cancelExit($x);
-        $this->delete(route('warehouse.stock-exits.destroy', $x->id))->assertSessionHasNoErrors();
+        $this->delete(route('warehouse.stock-exits.destroy', $x->id))->assertSessionHas('error');
 
-        $this->assertNull(StockExit::find($x->id));
+        $this->assertNotNull(StockExit::find($x->id), 'Phiếu đã từng xác nhận phải được giữ lại (đã hủy).');
         $this->assertEquals([5.0, 1000000.0], $this->balance());
         $this->assertInvariant();
     }
 
-    public function test_admin_force_delete_confirmed_exit_restores_once(): void
+    public function test_admin_cannot_force_delete_confirmed_exit(): void
     {
         $this->entry(5, 200000);
         $x = $this->confirmedExit(3, 'project_cost', $this->project->id);
-        $this->delete(route('warehouse.stock-exits.destroy', $x->id));
+        $this->delete(route('warehouse.stock-exits.destroy', $x->id))->assertSessionHas('error');
 
-        $this->assertNull(StockExit::find($x->id));
-        $this->assertEquals([5.0, 1000000.0], $this->balance());
+        $this->assertEquals(\App\Enums\StockExitStatus::Confirmed, StockExit::find($x->id)->status, 'Phiếu xác nhận không bị xóa/hủy ngầm.');
+        $this->assertEquals([2.0, 400000.0], $this->balance());
         $this->assertInvariant();
     }
 
@@ -435,19 +435,19 @@ class InventoryIntegrityLifecycleTest extends TestCase
         $this->confirmedExit(4); // movement tổng = 7 nhưng kho chung chỉ có 2
     }
 
-    // ─── 12. Xóa phiếu nhập giữ lịch sử movement (A9) ────────────────────────
+    // ─── 12. V7-A: phiếu nhập đã từng xác nhận không được xóa vật lý, lịch sử movement giữ nguyên ───
 
-    public function test_delete_cancelled_entry_voids_movements_instead_of_hard_delete(): void
+    public function test_delete_cancelled_entry_is_blocked_and_keeps_movements(): void
     {
         $e = $this->entry(3, 100000);
         $this->svc->cancelEntry($e);
         $ids = StockMovement::where('source_type', StockEntry::class)->where('source_id', $e->id)->pluck('id');
         $this->assertCount(2, $ids);
 
-        $this->delete(route('warehouse.stock-entries.destroy', $e->id));
+        $this->delete(route('warehouse.stock-entries.destroy', $e->id))->assertSessionHas('error');
 
-        $this->assertNull(StockEntry::find($e->id));
-        $this->assertEquals(2, StockMovement::whereIn('id', $ids)->where('status', 'voided')->count());
+        $this->assertNotNull(StockEntry::find($e->id));
+        $this->assertEquals(2, StockMovement::whereIn('id', $ids)->where('status', 'active')->count());
         $this->assertInvariant();
     }
 }

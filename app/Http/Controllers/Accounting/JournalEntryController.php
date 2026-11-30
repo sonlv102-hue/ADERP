@@ -67,7 +67,7 @@ class JournalEntryController extends Controller
     {
         return Inertia::render('Accounting/JournalEntries/Form', [
             'entry'    => null,
-            'nextCode' => JournalEntry::generateCode(),
+            'nextCode' => JournalEntry::previewCode(),
         ]);
     }
 
@@ -173,6 +173,7 @@ class JournalEntryController extends Controller
                 'reference_type' => $journalEntry->reference_type,
                 'reference_id'   => $journalEntry->reference_id,
                 'status'         => $journalEntry->status,
+                'was_ever_posted' => $journalEntry->wasEverPosted(),
                 'status_label'   => $journalEntry->statusLabel(),
                 'status_color'   => $journalEntry->statusColor(),
                 'is_auto'        => $journalEntry->is_auto,
@@ -300,94 +301,48 @@ class JournalEntryController extends Controller
     {
         $this->authorize('accounting.manage');
 
-        if ($journalEntry->status === 'draft') {
-            DB::transaction(function () use ($journalEntry) {
-                ProjectWipEntry::where('journal_entry_id', $journalEntry->id)->update(['journal_entry_id' => null]);
-                $journalEntry->lines()->delete();
-                $journalEntry->delete();
-            });
-
-            return redirect()->route('accounting.journal-entries.index')
-                ->with('success', "Đã xóa bút toán {$journalEntry->code}.");
+        // V7-A: chỉ xóa vật lý bút toán NHÁP chưa từng ghi sổ. Bút toán đã từng ghi sổ (kể cả đã thu hồi
+        // về nháp, đã đảo, đã hủy) được giữ nguyên để bảo toàn lịch sử; mã BT- không bao giờ được cấp lại.
+        if ($journalEntry->status !== 'draft') {
+            return back()->with('error',
+                'Không thể xóa: bút toán đã ghi sổ (hoặc đã đảo/đã hủy) phải được giữ lại để lưu lịch sử. ' .
+                'Dùng chức năng Đảo hoặc Hủy bút toán nếu cần điều chỉnh.');
         }
 
-        if ($journalEntry->status === 'voided') {
-            if (! auth()->user()->hasRole('admin')) {
-                return back()->with('error', 'Chỉ admin mới có thể xóa bút toán đã hủy.');
-            }
-
-            $codes = [];
-
-            DB::transaction(function () use ($journalEntry, &$codes) {
-                // Tìm cặp (nếu có): original có reversed_by_id → reversal; reversal không có
-                $pair = $journalEntry->reversed_by_id
-                    ? JournalEntry::find($journalEntry->reversed_by_id)
-                    : JournalEntry::where('reversed_by_id', $journalEntry->id)->first();
-
-                $ids = collect([$journalEntry->id]);
-                $codes = [$journalEntry->code];
-
-                if ($pair) {
-                    $ids->push($pair->id);
-                    $codes[] = $pair->code;
-                }
-
-                // Xử lý FK không có nullOnDelete
-                ProjectWipEntry::whereIn('journal_entry_id', $ids)->update(['journal_entry_id' => null]);
-
-                // Bỏ self-reference trước khi xóa
-                JournalEntry::whereIn('reversed_by_id', $ids)->update(['reversed_by_id' => null]);
-
-                // Lines cascade, nhưng xóa tường minh cho chắc
-                JournalEntryLine::whereIn('journal_entry_id', $ids)->delete();
-
-                JournalEntry::whereIn('id', $ids)->delete();
-            });
-
-            $label = implode(' + ', $codes);
-
-            return redirect()->route('accounting.journal-entries.index')
-                ->with('success', "Đã xóa bút toán đã hủy: {$label}.");
+        if ($journalEntry->wasEverPosted()) {
+            return back()->with('error',
+                "Không thể xóa: bút toán {$journalEntry->code} đã từng được ghi sổ. Hãy ghi sổ lại rồi dùng chức năng Đảo/Hủy bút toán.");
         }
 
-        if ($journalEntry->status === 'reversed') {
-            if (! auth()->user()->hasRole('admin')) {
-                return back()->with('error', 'Chỉ admin mới có thể xóa bút toán đã đảo ngược.');
-            }
-
-            $codes = [];
-
-            DB::transaction(function () use ($journalEntry, &$codes) {
-                $pair = $journalEntry->reversed_by_id
-                    ? JournalEntry::find($journalEntry->reversed_by_id)
-                    : JournalEntry::where('reversed_by_id', $journalEntry->id)->first();
-
-                $ids   = collect([$journalEntry->id]);
-                $codes = [$journalEntry->code];
-
-                if ($pair) {
-                    $ids->push($pair->id);
-                    $codes[] = $pair->code;
-                }
-
-                ProjectWipEntry::whereIn('journal_entry_id', $ids)->update(['journal_entry_id' => null]);
-                JournalEntry::whereIn('reversed_by_id', $ids)->update(['reversed_by_id' => null]);
-                JournalEntryLine::whereIn('journal_entry_id', $ids)->delete();
-                JournalEntry::whereIn('id', $ids)->delete();
-            });
-
-            $label = implode(' + ', $codes);
-
-            activity()
-                ->causedBy(auth()->user())
-                ->withProperties(['codes' => $codes, 'action' => 'force_delete_reversed'])
-                ->log("Admin xóa vĩnh viễn bút toán đã đảo ngược: {$label}.");
-
-            return redirect()->route('accounting.journal-entries.index')
-                ->with('success', "Đã xóa vĩnh viễn bút toán đã đảo ngược: {$label}.");
+        if ($blocker = $this->confirmedSourceDocument($journalEntry)) {
+            return back()->with('error',
+                "Không thể xóa: đây là bút toán của chứng từ {$blocker} đang ở trạng thái đã xác nhận. " .
+                'Xóa bút toán sẽ làm chứng từ mất hạch toán — hãy hủy hoặc thu hồi chứng từ gốc.');
         }
 
-        return back()->with('error', 'Chỉ có thể xóa bút toán ở trạng thái Nháp, Đã hủy hoặc Đã đảo ngược (admin).');
+        DB::transaction(function () use ($journalEntry) {
+            ProjectWipEntry::where('journal_entry_id', $journalEntry->id)->update(['journal_entry_id' => null]);
+            $journalEntry->lines()->delete();
+            $journalEntry->delete();
+        });
+
+        return redirect()->route('accounting.journal-entries.index')
+            ->with('success', "Đã xóa bút toán {$journalEntry->code}.");
+    }
+
+    /** Mã chứng từ kho đang confirmed mà bút toán nháp này hạch toán cho (null nếu không có). */
+    private function confirmedSourceDocument(JournalEntry $je): ?string
+    {
+        $model = match ($je->reference_type) {
+            'stock_entry' => \App\Models\StockEntry::class,
+            'stock_exit'  => \App\Models\StockExit::class,
+            default       => null,
+        };
+        if ($model === null || $je->reference_id === null) {
+            return null;
+        }
+        $doc = $model::find($je->reference_id);
+        return ($doc && $doc->status?->value === 'confirmed') ? $doc->code : null;
     }
 
     /**

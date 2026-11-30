@@ -431,7 +431,7 @@ class StockExitController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'code'                    => ['required', 'string', 'unique:stock_exits,code'],
+            'code'                    => ['required', 'string', 'unique:stock_exits,code', new \App\Rules\DocumentCodeNotIssued('XK-')],
             'warehouse_id'            => ['required', 'exists:warehouses,id'],
             'customer_id'             => ['nullable', 'exists:customers,id'],
             'order_id'                => ['nullable', 'exists:orders,id'],
@@ -576,6 +576,7 @@ class StockExitController extends Controller
                 'exit_date_raw' => $stockExit->exit_date->format('Y-m-d'),
                 'status'       => $stockExit->status->value,
                 'status_label' => $stockExit->status->label(),
+                'was_ever_confirmed' => $stockExit->wasEverConfirmed(),
                 'status_color' => $stockExit->status->color(),
                 'warehouse'    => ['name' => $stockExit->warehouse->name],
                 'customer'     => $stockExit->customer ? ['name' => $stockExit->customer->name] : null,
@@ -683,7 +684,7 @@ class StockExitController extends Controller
         }
 
         $data = $request->validate([
-            'code'                    => ['required', 'string', Rule::unique('stock_exits', 'code')->ignore($stockExit->id)],
+            'code'                    => ['required', 'string', Rule::unique('stock_exits', 'code')->ignore($stockExit->id), new \App\Rules\DocumentCodeNotIssued('XK-', $stockExit->id)],
             'warehouse_id'            => ['required', 'exists:warehouses,id'],
             'customer_id'             => ['nullable', 'exists:customers,id'],
             'order_id'                => ['nullable', 'exists:orders,id'],
@@ -864,39 +865,19 @@ class StockExitController extends Controller
 
     public function destroy(StockExit $stockExit): RedirectResponse
     {
-        $isAdmin = auth()->user()->hasRole('admin');
-
-        if (! $isAdmin && ! in_array($stockExit->status, [StockExitStatus::Draft, StockExitStatus::Cancelled])) {
+        if (! in_array($stockExit->status, [StockExitStatus::Draft, StockExitStatus::Cancelled])) {
             return back()->with('error', 'Chỉ có thể xóa phiếu ở trạng thái nháp hoặc đã hủy.');
         }
 
-        // A9: toàn bộ (cancel cưỡng chế → đảo JE → xóa) chạy trong MỘT transaction.
-        // Trước đây đảo JE nằm ngoài transaction và lỗi bị nuốt → có thể còn JE posted mồ côi.
+        // V7-A: phiếu đã từng xác nhận không được xóa vật lý (kể cả admin) — giữ ở trạng thái Hủy để bảo toàn lịch sử
+        if ($stockExit->wasEverConfirmed()) {
+            return back()->with('error',
+                "Không thể xóa phiếu {$stockExit->code}: phiếu đã từng được xác nhận (có biến động kho/bút toán). " .
+                'Phiếu được giữ lại để lưu lịch sử — nếu không dùng nữa, hãy Hủy phiếu.');
+        }
+
         try {
             DB::transaction(function () use ($stockExit) {
-                // Admin force-delete phiếu Confirmed: log snapshot đầy đủ, sau đó cancel trước
-                if ($stockExit->status === StockExitStatus::Confirmed) {
-                    $stockExit->load('items');
-                    activity('admin_force_delete')
-                        ->performedOn($stockExit)
-                        ->causedBy(auth()->user())
-                        ->withProperties([
-                            'code'         => $stockExit->code,
-                            'status'       => $stockExit->status->value,
-                            'exit_date'    => (string) $stockExit->exit_date,
-                            'warehouse_id' => $stockExit->warehouse_id,
-                            'project_id'   => $stockExit->project_id,
-                            'order_id'     => $stockExit->order_id,
-                            'items'        => $stockExit->items->map(fn ($i) => [
-                                'product_id' => $i->product_id,
-                                'quantity'   => $i->quantity,
-                            ])->toArray(),
-                        ])
-                        ->log("Admin xóa cưỡng chế phiếu xuất kho {$stockExit->code}");
-
-                    $this->stockService->cancelExit($stockExit, adminForce: true);
-                }
-
                 // Khóa header, chặn xóa song song / xóa phiếu vừa đổi trạng thái
                 $locked = StockExit::whereKey($stockExit->id)->lockForUpdate()->first();
                 if (! $locked || ! in_array($locked->status, [StockExitStatus::Draft, StockExitStatus::Cancelled], true)) {

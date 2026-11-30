@@ -421,6 +421,14 @@ class InventoryKpiDrilldownTest extends TestCase
 
     private function makeConfirmedEntry(Warehouse $warehouse, int $qty, float $unitCostExcl): StockEntry
     {
+        // V7-A: xác nhận phiếu nhập bắt buộc hạch toán thành công → cần TK tối thiểu (trước đây tryPost nuốt lỗi FK)
+        foreach ([
+            ['code' => '1561', 'name' => 'Hàng hóa', 'type' => 'asset', 'normal_balance' => 'debit'],
+            ['code' => '1331', 'name' => 'VAT đầu vào', 'type' => 'asset', 'normal_balance' => 'debit'],
+            ['code' => '3311', 'name' => 'Phải trả NCC', 'type' => 'liability', 'normal_balance' => 'credit'],
+        ] as $ac) {
+            \App\Models\AccountCode::firstOrCreate(['code' => $ac['code']], $ac + ['level' => 3, 'is_detail' => true, 'is_active' => true]);
+        }
         $supplier = Supplier::firstOrCreate(['code' => 'DD-NCC'], ['name' => 'NCC Test', 'payable_account_code' => '3311']);
         $po = PurchaseOrder::create([
             'code' => 'DD-MH-' . uniqid(), 'supplier_id' => $supplier->id, 'warehouse_id' => $warehouse->id,
