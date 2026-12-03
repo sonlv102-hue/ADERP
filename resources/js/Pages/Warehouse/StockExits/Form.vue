@@ -345,7 +345,7 @@
                   <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">Sản phẩm</th>
                   <th class="w-16 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">ĐVT</th>
                   <th class="w-20 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">SL</th>
-                  <th class="w-32 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">Giá vốn</th>
+                  <th class="w-32 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400" title="Giá trị hạch toán lấy theo giá vốn bình quân tại thời điểm xác nhận">Giá vốn dự kiến</th>
                   <th v-if="showLineAccounts" class="min-w-[200px] px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">TK Nợ của dòng</th>
                   <th class="w-32 px-3 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-400">Thành tiền</th>
                   <th class="w-8 px-3 py-3" />
@@ -399,12 +399,15 @@
                         type="number"
                         min="0"
                         step="any"
-                        class="w-full rounded-lg border px-2.5 py-1.5 text-xs text-right outline-none transition focus:ring-2"
+                        readonly
+                        tabindex="-1"
+                        title="Giá vốn bình quân hệ thống — không sửa tay; giá trị hạch toán chốt khi xác nhận phiếu"
+                        class="w-full cursor-default rounded-lg border bg-gray-50 px-2.5 py-1.5 text-xs text-right outline-none transition focus:ring-2"
                         :class="form.errors[`items.${index}.unit_price`]
                           ? 'border-red-400 bg-red-50/40 focus:border-red-400 focus:ring-red-100'
                           : item._stockSource === 'movement_fallback' && item.unit_price === 0
                             ? 'border-amber-400 bg-amber-50/40 focus:border-amber-400 focus:ring-amber-100'
-                            : 'border-gray-200 bg-white focus:border-primary-500 focus:ring-primary-100'"
+                            : 'border-gray-200 focus:border-primary-500 focus:ring-primary-100'"
                       />
                       <p v-if="item._stockSource === 'movement_fallback' && item.unit_price === 0"
                          class="mt-0.5 text-right text-xs font-semibold text-amber-600">

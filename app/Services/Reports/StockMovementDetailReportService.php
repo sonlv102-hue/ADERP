@@ -148,7 +148,8 @@ class StockMovementDetailReportService
             'product_name'  => $row->product_name,
             'unit'          => $row->unit,
             'quantity'      => (float) $row->quantity,
-            'unit_price'    => (float) $row->unit_price,
+            // Đơn giá = giá vốn đã hạch toán (total_cost / SL), không dùng đơn giá gõ trên phiếu
+            'unit_price'    => (float) $row->quantity > 0 ? (float) $row->total_cost / (float) $row->quantity : (float) $row->unit_price,
             'total_cost'    => (float) $row->total_cost,
         ];
     }

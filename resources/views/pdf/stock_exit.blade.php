@@ -62,7 +62,7 @@ if (!empty($co['company_logo'])) {
 }
 $colors = ['draft'=>'gray','confirmed'=>'green','cancelled'=>'red'];
 $sc = $colors[$stockExit->status->value] ?? 'gray';
-$grandTotal = $stockExit->items->sum(fn($i) => $i->quantity * $i->unit_price);
+$grandTotal = $stockExit->items->sum(fn($i) => $i->bookedAmount()); // = giá trị hạch toán khi đã xác nhận
 @endphp
 <body>
 <div class="page">
@@ -141,8 +141,8 @@ $grandTotal = $stockExit->items->sum(fn($i) => $i->quantity * $i->unit_price);
         <td>{{ $item->product->name }}</td>
         <td>{{ $item->product->unit }}</td>
         <td class="right">{{ number_format($item->quantity) }}</td>
-        <td class="right">{{ number_format($item->unit_price, 0, ',', '.') }}</td>
-        <td class="right">{{ number_format($item->quantity * $item->unit_price, 0, ',', '.') }}</td>
+        <td class="right">{{ number_format($item->bookedUnitCost(), 0, ',', '.') }}</td>
+        <td class="right">{{ number_format($item->bookedAmount(), 0, ',', '.') }}</td>
       </tr>
       @if($item->serials->count())
       <tr class="serial-row">

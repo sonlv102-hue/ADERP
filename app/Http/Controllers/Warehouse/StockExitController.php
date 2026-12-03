@@ -26,6 +26,7 @@ use App\Models\Warehouse;
 use App\Services\AccountingService;
 use App\Services\StockExitDateService;
 use App\Services\StockExitPrefillFromOrderService;
+use App\Services\Inventory\StockExitExpectedCost;
 use App\Services\Inventory\VoucherJournalPostingService;
 use App\Services\StockService;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -455,7 +456,7 @@ class StockExitController extends Controller
             'items.*.product_id'      => ['required', 'exists:products,id'],
             'items.*.order_item_id'   => ['nullable', 'integer', 'exists:order_items,id'],
             'items.*.quantity'        => ['required', 'integer', 'min:1'],
-            'items.*.unit_price'      => ['required', 'numeric', 'min:0'],
+            'items.*.unit_price'      => ['nullable', 'numeric', 'min:0'],
             'items.*.serial_ids'      => ['sometimes', 'nullable', 'array'],
             'items.*.serial_ids.*'    => ['integer', 'exists:product_serials,id'],
         ] + \App\Services\Inventory\StockExitManualFields::RULES);
@@ -556,12 +557,15 @@ class StockExitController extends Controller
                 $exit->purchaseOrders()->attach($poIds);
             }
 
+            $expected = new StockExitExpectedCost();
             foreach ($data['items'] as $itemData) {
                 $exitItem = $exit->items()->create([
                     'product_id'    => $itemData['product_id'],
                     'order_item_id' => in_array($purpose, ['sale_delivery', 'project_cost']) ? ($itemData['order_item_id'] ?? null) : null,
                     'quantity'      => $itemData['quantity'],
-                    'unit_price'    => $itemData['unit_price'],
+                    // Giá vốn dự kiến do backend tính — bỏ qua unit_price client gửi lên
+                    'unit_price'    => $expected->unitCost((int) $itemData['product_id'], (int) $exit->warehouse_id,
+                                           (float) $itemData['quantity'], $exit->issue_purpose, $exit->project_id),
                     'counter_account_code' => $itemData['counter_account_code'] ?? null,
                 ]);
 
@@ -588,7 +592,7 @@ class StockExitController extends Controller
 
     public function show(StockExit $stockExit): Response
     {
-        $stockExit->load(['warehouse', 'customer', 'order', 'purchaseOrders', 'creator', 'project', 'items.product', 'items.serials']);
+        $stockExit->load(['warehouse', 'customer', 'order', 'purchaseOrders', 'creator', 'project', 'items.product' => fn ($q) => $q->withTrashed(), 'items.serials']);
 
         return Inertia::render('Warehouse/StockExits/Show', [
             'hasOrderContract' => $this->orderHasContract($stockExit->order_id),
@@ -640,9 +644,7 @@ class StockExitController extends Controller
                     'total_cost'   => $item->total_cost !== null ? (float) $item->total_cost : null,
                     'cost_source'  => $item->cost_source,
                     'counter_account' => $this->accountLabel($item->counter_account_code),
-                    'total'        => $item->total_cost !== null && (float) $item->total_cost > 0
-                                        ? (float) $item->total_cost
-                                        : (float) $item->quantity * (float) $item->unit_price,
+                    'total'        => $item->bookedAmount(),
                     'serials'      => $item->serials->map(fn ($s) => [
                         'id'           => $s->id,
                         'serial_number' => $s->serial_number,
@@ -747,7 +749,7 @@ class StockExitController extends Controller
             'items.*.product_id'      => ['required', 'exists:products,id'],
             'items.*.order_item_id'   => ['nullable', 'integer', 'exists:order_items,id'],
             'items.*.quantity'        => ['required', 'integer', 'min:1'],
-            'items.*.unit_price'      => ['required', 'numeric', 'min:0'],
+            'items.*.unit_price'      => ['nullable', 'numeric', 'min:0'],
             'items.*.serial_ids'      => ['sometimes', 'nullable', 'array'],
             'items.*.serial_ids.*'    => ['integer', 'exists:product_serials,id'],
         ] + \App\Services\Inventory\StockExitManualFields::RULES);
@@ -853,12 +855,15 @@ class StockExitController extends Controller
 
             $stockExit->purchaseOrders()->sync($poIds);
 
+            $expected = new StockExitExpectedCost();
             foreach ($data['items'] as $itemData) {
                 $attrs = [
                     'product_id'    => $itemData['product_id'],
                     'order_item_id' => in_array($purpose, ['sale_delivery', 'project_cost']) ? ($itemData['order_item_id'] ?? null) : null,
                     'quantity'      => $itemData['quantity'],
-                    'unit_price'    => $itemData['unit_price'],
+                    // Giá vốn dự kiến do backend tính — bỏ qua unit_price client gửi lên
+                    'unit_price'    => $expected->unitCost((int) $itemData['product_id'], (int) $stockExit->warehouse_id,
+                                           (float) $itemData['quantity'], $stockExit->issue_purpose, $stockExit->project_id),
                     'counter_account_code' => $itemData['counter_account_code'] ?? null,
                 ];
                 $exitItem = $writer ? $writer->put($attrs) : $stockExit->items()->create($attrs);
@@ -925,7 +930,7 @@ class StockExitController extends Controller
 
     public function pdf(StockExit $stockExit)
     {
-        $stockExit->load(['warehouse', 'customer', 'order', 'creator', 'items.product', 'items.serials']);
+        $stockExit->load(['warehouse', 'customer', 'order', 'creator', 'items.product' => fn ($q) => $q->withTrashed(), 'items.serials']);
         $pdf = Pdf::loadView('pdf.stock_exit', compact('stockExit'))->setPaper('a4', 'portrait');
         return $pdf->stream("PhieuXuatKho-{$stockExit->code}.pdf");
     }

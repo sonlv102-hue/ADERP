@@ -25,6 +25,25 @@ class StockExitItem extends Model
         ];
     }
 
+    /**
+     * Thành tiền hiển thị/in: đã tính giá vốn (cost_source) → đúng giá trị hạch toán (total_cost, làm tròn như bút toán);
+     * chưa xác nhận → giá vốn dự kiến (SL × unit_price).
+     */
+    public function bookedAmount(): float
+    {
+        return $this->cost_source !== null
+            ? (float) round((float) $this->total_cost)
+            : (float) $this->quantity * (float) $this->unit_price;
+    }
+
+    /** Đơn giá tương ứng bookedAmount(). */
+    public function bookedUnitCost(): float
+    {
+        $qty = (float) $this->quantity;
+
+        return $this->cost_source !== null ? ($qty > 0 ? (float) $this->total_cost / $qty : 0.0) : (float) $this->unit_price;
+    }
+
     public function stockExit(): BelongsTo
     {
         return $this->belongsTo(StockExit::class);
