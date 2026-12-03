@@ -267,6 +267,7 @@
                 <td class="px-5 py-3 font-mono text-xs text-gray-700">{{ item.product_code }}</td>
                 <td class="px-5 py-3 font-medium text-gray-900">{{ item.product_name }}
                   <p v-if="item.counter_account_code" class="text-xs font-normal text-gray-500">TK Có: {{ item.counter_account_code }}</p>
+                  <p v-if="item.partner" class="text-xs font-normal text-gray-500">Đối tượng: {{ item.partner }}</p>
                 </td>
                 <td class="px-5 py-3 text-gray-600">{{ item.unit }}</td>
                 <td class="px-5 py-3 text-right text-gray-600">{{ item.quantity.toLocaleString('vi-VN') }}</td>

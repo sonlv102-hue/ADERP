@@ -18,6 +18,12 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 
 class AccountCodeController extends Controller
 {
+    /** Đối tượng kế toán theo dõi của TK (áp dụng cho phiếu nhập/xuất kho thủ công) — any = kế toán tự chọn loại. */
+    private const PARTNER_RULES = [
+        'partner_type'     => ['nullable', 'in:customer,supplier,employee,any'],
+        'partner_required' => ['boolean'],
+    ];
+
     public function index(): Response
     {
         $accounts = AccountCode::orderBy('code')->get()
@@ -31,6 +37,9 @@ class AccountCodeController extends Controller
                 'level'          => $a->level,
                 'is_detail'      => $a->is_detail,
                 'is_active'      => $a->is_active,
+                'notes'          => $a->notes,
+                'partner_type'   => $a->partner_type,
+                'partner_required' => (bool) $a->partner_required,
             ]);
 
         return Inertia::render('Accounting/AccountCodes/Index', [
@@ -48,7 +57,8 @@ class AccountCodeController extends Controller
             'parent_code'    => ['nullable', 'exists:account_codes,code'],
             'is_detail'      => ['boolean'],
             'notes'          => ['nullable', 'string', 'max:500'],
-        ]);
+        ] + self::PARTNER_RULES);
+        $data['partner_required'] = ! empty($data['partner_type']) && ! empty($data['partner_required']);
 
         $level = 1;
         if ($data['parent_code'] ?? null) {
@@ -68,7 +78,8 @@ class AccountCodeController extends Controller
             'is_detail' => ['boolean'],
             'is_active' => ['boolean'],
             'notes'     => ['nullable', 'string', 'max:500'],
-        ]);
+        ] + self::PARTNER_RULES);
+        $data['partner_required'] = ! empty($data['partner_type']) && ! empty($data['partner_required']);
 
         $accountCode->update($data);
 

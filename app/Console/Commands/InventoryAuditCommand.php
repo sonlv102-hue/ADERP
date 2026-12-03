@@ -156,6 +156,8 @@ class InventoryAuditCommand extends Command
             })
             ->where('x.status', StockExitStatus::Confirmed->value)
             ->whereNotNull('x.project_id')
+            // Xuất khác / dùng nội bộ có dự án: chỉ là chiều theo dõi trên bút toán, không tạo WIP (UAT_PHASE_2)
+            ->where(fn ($q) => $q->whereNull('x.issue_purpose')->orWhereNotIn('x.issue_purpose', \App\Models\StockExit::MANUAL_ACCOUNT_PURPOSES))
             ->whereNull('w.id')
             ->select('x.id', 'x.code', 'x.project_id')
             ->get();

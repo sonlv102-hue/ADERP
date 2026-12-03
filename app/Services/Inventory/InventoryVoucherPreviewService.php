@@ -51,6 +51,8 @@ class InventoryVoucherPreviewService
                 'tax_rate' => $kind === 'project_return' ? 0 : (float) ($i['tax_rate'] ?? 0),
                 'tax_amount' => $kind !== 'project_return' && isset($i['tax_amount']) && $i['tax_amount'] !== '' ? (float) $i['tax_amount'] : null,
                 'counter_account_code' => $kind === 'other' ? ($i['counter_account_code'] ?? null) : null,
+                'partner_type' => $kind === 'other' ? ($i['partner_type'] ?? null) : null,
+                'partner_id' => $kind === 'other' ? ($i['partner_id'] ?? null) : null,
             ]);
             $item->setRelation('product', Product::find($i['product_id']));
             if ($item->counter_account_code) {
@@ -81,10 +83,10 @@ class InventoryVoucherPreviewService
         $exit = new StockExit([
             'code' => $d['code'] ?? 'XK-(mới)', 'warehouse_id' => $d['warehouse_id'] ?? null, 'issue_purpose' => $purpose,
             'item_usage_type' => $d['item_usage_type'] ?? 'commercial', 'customer_id' => $d['customer_id'] ?? null,
-            'project_id' => $manual ? null : ($d['project_id'] ?? null), 'cost_account' => $manual ? ($d['cost_account'] ?? null) : null,
+            'project_id' => $d['project_id'] ?? null, 'cost_account' => $manual ? ($d['cost_account'] ?? null) : null,
             'exit_date' => $d['exit_date'] ?? now()->toDateString(), 'posting_date' => $d['posting_date'] ?? null,
         ]);
-        $ctx = ['direction' => 'exit', 'customer_id' => $exit->customer_id, 'project_id' => null];
+        $ctx = ['direction' => 'exit', 'customer_id' => $exit->customer_id, 'project_id' => $manual ? $exit->project_id : null];
         if ($manual) {
             $this->accountWarning($exit->cost_account, 'TK Nợ chung', $ctx);
         }
@@ -94,7 +96,8 @@ class InventoryVoucherPreviewService
 
         $items = collect($d['items'] ?? [])->filter(fn ($i) => ! empty($i['product_id']))->values()->map(function ($i, $n) use ($manual, $ctx) {
             $item = new StockExitItem(['product_id' => $i['product_id'], 'quantity' => (int) ($i['quantity'] ?? 0),
-                'counter_account_code' => $manual ? ($i['counter_account_code'] ?? null) : null]);
+                'counter_account_code' => $manual ? ($i['counter_account_code'] ?? null) : null,
+                'partner_type' => $manual ? ($i['partner_type'] ?? null) : null, 'partner_id' => $manual ? ($i['partner_id'] ?? null) : null]);
             $item->setRelation('product', Product::find($i['product_id']));
             if ($item->counter_account_code) {
                 $this->accountWarning($item->counter_account_code, 'TK dòng ' . ($n + 1), $ctx);
@@ -125,6 +128,20 @@ class InventoryVoucherPreviewService
             }, $this->builder->exitDescription($exit, $this->builder->isProjectScopedExit($exit)), $exit->postingDate());
 
         return $this->result($journal, $movements);
+    }
+
+    /** TK Nợ/Có theo từng dòng của phiếu xuất CHƯA LƯU (form) — cùng logic dựng bút toán. */
+    public function exitLineAccounts(array $d): array
+    {
+        $purpose = $d['issue_purpose'] ?? null;
+        $manual = in_array($purpose, StockExit::MANUAL_ACCOUNT_PURPOSES, true);
+        $exit = new StockExit(['issue_purpose' => $purpose, 'item_usage_type' => $d['item_usage_type'] ?? 'commercial',
+            'cost_account' => $manual ? ($d['cost_account'] ?? null) : null, 'warehouse_id' => $d['warehouse_id'] ?? null]);
+        $exit->setRelation('items', collect($d['items'] ?? [])->map(fn ($i) => new StockExitItem([
+            'product_id' => $i['product_id'] ?? null, 'counter_account_code' => $manual ? ($i['counter_account_code'] ?? null) : null,
+        ])));
+
+        return app(StockExitLineAccounts::class)->forExit($exit);
     }
 
     private function journal(callable $build, string $description, $date): array

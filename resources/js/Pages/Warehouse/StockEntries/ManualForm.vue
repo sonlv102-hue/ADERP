@@ -88,6 +88,7 @@
                 <th class="text-center px-3 py-3 font-semibold text-gray-600">% VAT</th>
                 <th class="text-right px-3 py-3 font-semibold text-gray-600">Tiền VAT</th>
                 <th v-if="showLineAccounts" class="text-left px-3 py-3 font-semibold text-gray-600 min-w-[220px]">TK Có của dòng</th>
+                <th v-if="showPartners" class="text-left px-3 py-3 font-semibold text-gray-600 min-w-[200px]">Đối tượng</th>
                 <th class="text-left px-3 py-3 font-semibold text-gray-600 min-w-[200px]">Serial (mỗi dòng 1 số)</th>
                 <th class="text-right px-3 py-3 font-semibold text-gray-600">Thành tiền</th>
                 <th class="px-3 py-3"></th>
@@ -129,6 +130,10 @@
                     @change="opt => item.counter_account_name = opt ? `${opt.code} - ${opt.label}` : ''" />
                   <p v-if="form.errors[`items.${i}.counter_account_code`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${i}.counter_account_code`] }}</p>
                 </td>
+                <td v-if="showPartners" class="px-3 py-3">
+                  <LinePartnerPicker :rule="lineRule(item)" v-model:type="item.partner_type" v-model:id="item.partner_id" v-model:name="item.partner_name"
+                    :error="form.errors[`items.${i}.partner_id`] || form.errors[`items.${i}.partner_type`] || ''" />
+                </td>
                 <td class="px-3 py-3">
                   <textarea v-model="item.serial_text" rows="2" class="erp-input font-mono text-xs" placeholder="Không bắt buộc" />
                   <p v-if="form.errors[`items.${i}.serials`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${i}.serials`] }}</p>
@@ -142,7 +147,7 @@
             </tbody>
             <tfoot class="bg-gray-50 border-t border-gray-200">
               <tr>
-                <td :colspan="showLineAccounts ? 7 : 6" class="px-4 py-3 text-right font-semibold text-gray-700">Tổng cộng<span v-if="totalTax" class="font-normal text-gray-500"> (VAT {{ formatVnd(totalTax) }})</span>:</td>
+                <td :colspan="6 + (showLineAccounts ? 1 : 0) + (showPartners ? 1 : 0)" class="px-4 py-3 text-right font-semibold text-gray-700">Tổng cộng<span v-if="totalTax" class="font-normal text-gray-500"> (VAT {{ formatVnd(totalTax) }})</span>:</td>
                 <td class="px-3 py-3 text-right font-bold text-gray-900 whitespace-nowrap">{{ formatVnd(grandTotal) }}</td>
                 <td></td>
               </tr>
@@ -179,6 +184,7 @@ import { Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Components/Layout/AppLayout.vue';
 import FormField from '@/Components/Shared/FormField.vue';
 import RemoteSearchSelect from '@/Components/Shared/RemoteSearchSelect.vue';
+import LinePartnerPicker from '@/Components/Shared/LinePartnerPicker.vue';
 import VoucherPreviewPanel from '@/Components/Shared/VoucherPreviewPanel.vue';
 import { useCurrency } from '@/composables/useCurrency';
 
@@ -205,6 +211,9 @@ const newLine = (src = {}) => ({
   serial_text: (src.serials ?? []).join('\n'),
   counter_account_code: src.counter_account_code ?? null,
   counter_account_name: src.counter_account_name ?? '',
+  partner_type: src.partner_type ?? null,
+  partner_id: src.partner_id ?? null,
+  partner_name: src.partner_name ?? '',
 });
 
 const e = props.entry;
@@ -233,6 +242,20 @@ const postingDiffMonth = computed(() => (form.posting_date || '').slice(0, 7) !=
 
 const lineAccounts = ref(!!e?.items?.some(i => i.counter_account_code));
 const showLineAccounts = computed(() => form.kind === 'other' && lineAccounts.value);
+
+// UAT_PHASE_2: đối tượng kế toán theo dòng — loại theo cấu hình TK Có của dòng (Danh mục TK)
+const partnerRules = ref({});
+const lineCode = it => (showLineAccounts.value && it.counter_account_code) || form.credit_account_code;
+const lineRule = it => partnerRules.value[lineCode(it)] ?? null;
+const showPartners = computed(() => form.kind === 'other' && form.items.some(it => lineRule(it)));
+watch(() => [form.kind, form.credit_account_code, showLineAccounts.value, form.items.map(it => it.counter_account_code).join()], async () => {
+  if (form.kind !== 'other') return;
+  const codes = [...new Set(form.items.map(lineCode).filter(Boolean))];
+  if (!codes.length) { partnerRules.value = {}; return; }
+  try {
+    partnerRules.value = (await window.axios.get(route('warehouse.stock-entries.manual.partner-rules'), { params: { codes } })).data ?? {};
+  } catch { partnerRules.value = {}; }
+}, { immediate: true });
 
 const journalHint = computed(() => ({
   purchase: 'Nợ 156/152/153 + 1331 / Có 331 (NCC)',
@@ -271,10 +294,12 @@ function payload(d) {
     credit_account_code: d.kind === 'other' ? d.credit_account_code : null,
     supplier_id: d.kind === 'project_return' ? null : d.supplier_id,
     project_id: d.kind === 'project_return' ? d.project_id : null,
-    items: d.items.map(({ product_id, quantity, unit_price, tax_rate, tax_amount, tax_manual, serial_text, counter_account_code }) => ({
+    items: d.items.map(({ product_id, quantity, unit_price, tax_rate, tax_amount, tax_manual, serial_text, counter_account_code, partner_type, partner_id }) => ({
       product_id, quantity, unit_price, tax_rate,
       tax_amount: tax_manual && d.kind !== 'project_return' ? tax_amount : null,
       counter_account_code: d.kind === 'other' && lineAccounts.value ? counter_account_code : null,
+      partner_type: d.kind === 'other' ? partner_type : null,
+      partner_id: d.kind === 'other' ? partner_id : null,
       serials: serial_text.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean),
     })),
   };

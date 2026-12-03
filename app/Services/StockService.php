@@ -742,7 +742,8 @@ class StockService
                         'source_item_id' => $item->id,
                         'created_by'     => auth()->id(),
                         'notes'          => "Xuất kho từ phiếu {$exit->code}",
-                        'project_id'     => $exit->project_id,
+                        // Xuất khác/dùng nội bộ có dự án: hàng kho chung (AVCO) — dự án chỉ là chiều theo dõi trên bút toán
+                        'project_id'     => $exit->usesManualAccount() ? null : $exit->project_id,
                         'unit_cost'      => $avgCost,
                         'amount'         => -$totalCost,
                     ]);
@@ -960,7 +961,7 @@ class StockService
             if ($recall) {
                 // Giá vốn sẽ được tính lại khi xác nhận lại; lịch sử giữ trên stock_movements + bút toán đảo
                 $exit->items()->update(['source_cost' => null, 'total_cost' => null, 'cost_source' => null,
-                    'avco_qty' => null, 'avco_amount' => null]);
+                    'avco_qty' => null, 'avco_amount' => null, 'posted_debit_account' => null, 'posted_credit_account' => null]);
             }
             $exit->update(['status' => $target]);
         });
@@ -1150,8 +1151,15 @@ class StockService
             $divisor = $vatRate > 0 ? (1 + $vatRate / 100) : 1;
             return ((float) ($item->product?->cost_price ?? 0) / $divisor) * (float) $item->quantity;
         };
-        ['lines' => $lines, 'total' => $total, 'project' => $isProject] = $this->journalLines->exit($exit, $costOf);
+        ['lines' => $lines, 'total' => $total, 'project' => $isProject, 'accounts' => $accounts] = $this->journalLines->exit($exit, $costOf);
         if ($total <= 0 || empty($lines)) return; // gồm cả điều chuyển kho dự án (không tạo bút toán)
+
+        // Chốt TK Nợ/Có đã hạch toán của từng dòng — hiển thị về sau không phụ thuộc TK kho hiện tại của sản phẩm
+        foreach ($exit->items as $k => $item) {
+            if (isset($accounts[$k])) {
+                $item->update(['posted_debit_account' => $accounts[$k][0], 'posted_credit_account' => $accounts[$k][1]]);
+            }
+        }
 
         // V7-A (L3): mọi phiếu xuất đều fail-fast (thiếu TK / kỳ đóng → exception → rollback toàn bộ),
         // idempotent: phiếu đã có bút toán hiệu lực thì không tạo trùng.

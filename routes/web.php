@@ -254,6 +254,7 @@ Route::middleware('auth')->group(function () {
         Route::get('stock-entries/manual/create', [\App\Http\Controllers\Warehouse\ManualStockEntryController::class, 'create'])->name('stock-entries.manual.create')->middleware('can:warehouse.stock_entries.create_manual');
         Route::post('stock-entries/manual', [\App\Http\Controllers\Warehouse\ManualStockEntryController::class, 'store'])->name('stock-entries.manual.store')->middleware('can:warehouse.stock_entries.create_manual');
         Route::post('stock-entries/manual/preview', [\App\Http\Controllers\Warehouse\InventoryVoucherPreviewController::class, 'entry'])->name('stock-entries.manual.preview')->middleware('can:warehouse.stock_entries.create_manual');
+        Route::get('stock-entries/manual/partner-rules', [\App\Http\Controllers\Warehouse\InventoryVoucherPreviewController::class, 'partnerRules'])->name('stock-entries.manual.partner-rules')->middleware('can:warehouse.stock_entries.create_manual');
         Route::get('stock-entries/{stockEntry}/manual/edit', [\App\Http\Controllers\Warehouse\ManualStockEntryController::class, 'edit'])->name('stock-entries.manual.edit')->middleware('can:warehouse.stock_entries.create_manual');
         Route::put('stock-entries/{stockEntry}/manual', [\App\Http\Controllers\Warehouse\ManualStockEntryController::class, 'update'])->name('stock-entries.manual.update')->middleware('can:warehouse.stock_entries.create_manual');
         Route::get('stock-entries/create', [StockEntryController::class, 'create'])->name('stock-entries.create')->middleware('can:warehouse.stock_entries.create');
@@ -278,6 +279,7 @@ Route::middleware('auth')->group(function () {
         Route::post('stock-exits/{stockExit}/cancel', [StockExitController::class, 'cancel'])->name('stock-exits.cancel')->middleware('can:warehouse.stock_exits.confirm');
         Route::post('stock-exits/{stockExit}/recall', [StockExitController::class, 'recall'])->name('stock-exits.recall')->middleware('can:warehouse.stock_exits.confirm');
         Route::post('stock-exits-preview', [\App\Http\Controllers\Warehouse\InventoryVoucherPreviewController::class, 'exit'])->name('stock-exits.preview')->middleware('can:warehouse.stock_exits.create');
+        Route::post('stock-exits-line-accounts', [\App\Http\Controllers\Warehouse\InventoryVoucherPreviewController::class, 'exitLineAccounts'])->name('stock-exits.line-accounts')->middleware('can:warehouse.stock_exits.create');
         Route::post('stock-exits/{stockExit}/edit-date', [StockExitController::class, 'editDate'])->name('stock-exits.edit-date')->middleware('role:admin');
         Route::get('stock-exits/{stockExit}/pdf', [StockExitController::class, 'pdf'])->name('stock-exits.pdf')->middleware('can:warehouse.stock_exits.view');
         Route::get('stock-exits-available-lots', [StockExitController::class, 'availableLots'])->name('stock-exits.available-lots');

@@ -567,6 +567,8 @@ class StockExitController extends Controller
                     'unit_price'    => $expected->unitCost((int) $itemData['product_id'], (int) $exit->warehouse_id,
                                            (float) $itemData['quantity'], $exit->issue_purpose, $exit->project_id),
                     'counter_account_code' => $itemData['counter_account_code'] ?? null,
+                    'partner_type'  => $itemData['partner_type'] ?? null,
+                    'partner_id'    => $itemData['partner_id'] ?? null,
                 ]);
 
                 if (! empty($itemData['serial_ids'])) {
@@ -593,6 +595,8 @@ class StockExitController extends Controller
     public function show(StockExit $stockExit): Response
     {
         $stockExit->load(['warehouse', 'customer', 'order', 'purchaseOrders', 'creator', 'project', 'items.product' => fn ($q) => $q->withTrashed(), 'items.serials']);
+
+        $lineAccounts = app(\App\Services\Inventory\StockExitLineAccounts::class)->forExit($stockExit);
 
         return Inertia::render('Warehouse/StockExits/Show', [
             'hasOrderContract' => $this->orderHasContract($stockExit->order_id),
@@ -633,8 +637,12 @@ class StockExitController extends Controller
                 'reason'       => $stockExit->reason,
                 'creator'      => ['name' => $stockExit->creator->name],
                 'notes'        => $stockExit->notes,
-                'items'        => $stockExit->items->map(fn ($item) => [
+                'items'        => $stockExit->items->values()->map(fn ($item, $k) => [
                     'id'           => $item->id,
+                    'debit_account'  => $lineAccounts[$k]['debit_name'] ?? null,
+                    'credit_account' => $lineAccounts[$k]['credit_name'] ?? null,
+                    'accounts_unresolved' => $lineAccounts[$k]['unresolved'] ?? false,
+                    'partner'        => \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id),
                     'product_code' => $item->product->code,
                     'product_name' => $item->product->name,
                     'unit'         => $item->product->unit,
@@ -702,6 +710,9 @@ class StockExitController extends Controller
                     'serial_ids'      => $item->serials->pluck('id')->toArray(),
                     'counter_account_code' => $item->counter_account_code,
                     'counter_account_name' => $this->accountLabel($item->counter_account_code),
+                    'partner_type'    => $item->partner_type,
+                    'partner_id'      => $item->partner_id,
+                    'partner_name'    => \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id),
                 ])->values(),
             ],
             'warehouses'    => Warehouse::where('is_active', true)->orderBy('name')->get(['id', 'name']),
@@ -845,7 +856,8 @@ class StockExitController extends Controller
                 'purchase_order_id' => $poIds[0] ?? null,
                 'item_usage_type'   => $data['item_usage_type'],
                 'issue_purpose'     => $purpose,
-                'project_id'        => $isProject ? ($data['project_id'] ?? null) : null,
+                // Xuất khác / dùng nội bộ: dự án không bắt buộc (chỉ là chiều theo dõi trên bút toán)
+                'project_id'        => $isProject || in_array($purpose, StockExit::MANUAL_ACCOUNT_PURPOSES, true) ? ($data['project_id'] ?? null) : null,
                 'exit_date'         => $data['exit_date'],
                 'posting_date'      => $data['posting_date'],
                 'cost_account'      => $data['cost_account'],
@@ -865,6 +877,8 @@ class StockExitController extends Controller
                     'unit_price'    => $expected->unitCost((int) $itemData['product_id'], (int) $stockExit->warehouse_id,
                                            (float) $itemData['quantity'], $stockExit->issue_purpose, $stockExit->project_id),
                     'counter_account_code' => $itemData['counter_account_code'] ?? null,
+                    'partner_type'  => $itemData['partner_type'] ?? null,
+                    'partner_id'    => $itemData['partner_id'] ?? null,
                 ];
                 $exitItem = $writer ? $writer->put($attrs) : $stockExit->items()->create($attrs);
 
@@ -930,8 +944,9 @@ class StockExitController extends Controller
 
     public function pdf(StockExit $stockExit)
     {
-        $stockExit->load(['warehouse', 'customer', 'order', 'creator', 'items.product' => fn ($q) => $q->withTrashed(), 'items.serials']);
-        $pdf = Pdf::loadView('pdf.stock_exit', compact('stockExit'))->setPaper('a4', 'portrait');
+        $stockExit->load(['warehouse', 'customer', 'order', 'creator', 'project', 'items.product' => fn ($q) => $q->withTrashed(), 'items.serials']);
+        $lineAccounts = app(\App\Services\Inventory\StockExitLineAccounts::class)->forExit($stockExit);
+        $pdf = Pdf::loadView('pdf.stock_exit', compact('stockExit', 'lineAccounts'))->setPaper('a4', 'portrait');
         return $pdf->stream("PhieuXuatKho-{$stockExit->code}.pdf");
     }
 

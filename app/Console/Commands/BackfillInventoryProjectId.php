@@ -97,6 +97,8 @@ class BackfillInventoryProjectId extends Command
             ->join('stock_exits as x', 'x.id', '=', 'm.source_id')
             ->whereNull('m.project_id')
             ->whereNotNull('x.project_id')
+            // Xuất khác / dùng nội bộ có dự án: hàng kho chung — movement KHÔNG mang project_id (UAT_PHASE_2)
+            ->where(fn ($q) => $q->whereNull('x.issue_purpose')->orWhereNotIn('x.issue_purpose', StockExit::MANUAL_ACCOUNT_PURPOSES))
             ->where('m.source_type', StockExit::class)
             ->select('m.id as movement_id', 'x.project_id', 'x.code as exit_code')
             ->get();

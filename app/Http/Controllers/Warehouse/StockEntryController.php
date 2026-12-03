@@ -492,6 +492,7 @@ class StockEntryController extends Controller
                     'unit_price' => (float) $item->unit_price,
                     'tax_rate'   => (float) $item->tax_rate,
                     'counter_account_code' => $item->counter_account_code,
+                    'partner'              => \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id),
                     'subtotal_excl' => (int) round($item->quantity * $item->unit_price),
                     'tax_amount'    => (int) round($item->lineTax()),
                     'total'         => (int) round($item->quantity * $item->unit_price + $item->lineTax()),

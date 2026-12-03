@@ -1,8 +1,9 @@
 {
-  "deployed_at": "30/11/2026",
-  "summary": "Hướng dẫn lập phiếu nhập kho khác, xuất kho khác và xuất dùng nội bộ: chọn tài khoản đối ứng, ngày hạch toán, xem trước bút toán, ba cách lưu phiếu và cách thu hồi để sửa hoặc hủy phiếu.",
+  "deployed_at": "04/12/2026",
+  "summary": "Hướng dẫn lập phiếu nhập kho khác, xuất kho khác và xuất dùng nội bộ: chọn tài khoản đối ứng, đối tượng kế toán theo dòng, dự án (tùy chọn) cho xuất khác, ngày hạch toán, xem trước bút toán, ba cách lưu phiếu và cách thu hồi để sửa hoặc hủy phiếu.",
   "notes": [
     "Giá trị xuất kho luôn theo giá vốn bình quân của hệ thống. Chưa có chế độ nhập tay giá trị xuất.",
+    "TK Có của phiếu xuất luôn là TK hàng tồn kho thực tế của sản phẩm, chỉ xem, không sửa trên phiếu. Sản phẩm khai sai TK kho thì sửa ở danh mục sản phẩm, kèm bút toán điều chỉnh do kế toán lập.",
     "Chưa áp dụng quy tắc VAT riêng và quy tắc nhập kho đơn giá 0 cho nghiệp vụ nhập/xuất khác; các quy tắc này đang chờ kế toán duyệt.",
     "Giữ nguyên phiếu XK-0045 ở trạng thái Nháp. Hướng dẫn này không thay đổi nội dung nghiệm thu V7-A.",
     "Bút toán của phiếu đã ghi sổ, khi thu hồi hoặc hủy, được đảo bằng một bút toán đảo ghi ngày thực hiện thao tác (hôm nay), không xóa bút toán cũ.",
@@ -28,6 +29,22 @@
     {
       "before": "Phiếu xuất khác/dùng nội bộ đã xác nhận chỉ hủy được, không sửa được.",
       "after": "Có nút \"Thu hồi để sửa\": hệ thống đảo kho, giá vốn và bút toán; giữ nguyên số phiếu và lịch sử."
+    },
+    {
+      "before": "Phiếu xuất chỉ hiện TK Nợ chung; không thấy TK Có từng dòng.",
+      "after": "Form, màn chi tiết và bản in hiện TK Nợ và TK Có từng dòng. Phiếu đã xác nhận hiện đúng TK đã hạch toán, kể cả khi sau này TK kho của sản phẩm thay đổi."
+    },
+    {
+      "before": "Chỉ TK 131 có đối tượng (khách hàng trên phiếu).",
+      "after": "Kế toán cấu hình loại đối tượng (khách hàng / nhà cung cấp / nhân viên / tự chọn) và tính bắt buộc cho từng TK tại Danh mục TK. Phiếu nhập khác / xuất khác / dùng nội bộ chọn đối tượng theo từng dòng; bút toán ghi đúng đối tượng, không gom chung dòng khác đối tượng."
+    },
+    {
+      "before": "Xuất khác / dùng nội bộ không gắn được dự án.",
+      "after": "Chọn được dự án (không bắt buộc). Mã dự án chỉ ghi trên dòng Nợ chi phí để theo dõi, không đổi TK, không tạo chi phí dở dang (154). Dự án được giữ khi thu hồi, sửa, xác nhận lại, hủy."
+    },
+    {
+      "before": "Bản in phiếu xuất/nhập hiện \"??\" ở tiêu đề bảng và mã sản phẩm.",
+      "after": "Đã sửa phông chữ: tiếng Việt và mã sản phẩm hiển thị đúng."
     }
   ],
   "groups": [
@@ -44,11 +61,17 @@
             "Ngày hạch toán tự lấy bằng ngày chứng từ; chỉ đổi khi cần ghi sổ vào ngày khác (hệ thống cảnh báo nếu khác tháng).",
             "Chọn \"TK đối ứng chung (bên Có)\", ví dụ 711 hàng biếu tặng, 3381 hàng thừa chờ xử lý, 4111 góp vốn, 154 vật tư thu hồi không gắn dự án.",
             "Nếu từng dòng có TK Có khác nhau: tích \"Tùy chỉnh TK Có theo từng dòng\" và chọn TK ở cột \"TK Có của dòng\". Dòng để trống dùng TK chung.",
+            "Nếu TK Có theo dõi đối tượng (ví dụ 1388, 141, 334): chọn đối tượng ở cột \"Đối tượng\" của dòng. TK cấu hình \"Tự chọn\" thì chọn loại (khách hàng / nhà cung cấp / nhân viên) trước.",
             "Nhập sản phẩm, số lượng, đơn giá chưa VAT."
           ],
           "expected": "Bút toán dự kiến: Nợ TK kho (1561…) / Có TK đối ứng đã chọn. Nợ 1561 / Có 154 không bắt buộc chọn dự án và không ghi giảm chi phí dở dang của dự án.",
           "note": "Không chọn được TK kho 15x (trừ 154), TK 331 (dùng phiếu nhập mua NCC) hoặc TK 131 trên phiếu nhập khác. TK phải là TK chi tiết đang sử dụng.",
-          "links": [{ "label": "Mở Nhập kho thủ công", "route": "warehouse.stock-entries.manual.create" }]
+          "links": [
+            {
+              "label": "Mở Nhập kho thủ công",
+              "route": "warehouse.stock-entries.manual.create"
+            }
+          ]
         }
       ]
     },
@@ -64,11 +87,19 @@
             "Chọn mục đích \"Xuất khác (chọn TK Nợ)\" hoặc \"Dùng nội bộ (chọn TK Nợ)\".",
             "Chọn \"TK Nợ chung\", ví dụ 6422 chi phí quản lý, 6421 chi phí bán hàng, 811 chi phí khác, 1381 tài sản thiếu chờ xử lý, 632.",
             "Nếu từng dòng có TK Nợ khác nhau: tích \"Tùy chỉnh TK Nợ theo từng dòng hàng\" và chọn TK cho dòng đó.",
+            "Cột \"TK Nợ / TK Có\" hiện TK hạch toán của từng dòng. TK Có là TK kho thực tế của sản phẩm, chỉ xem.",
+            "Nếu TK Nợ theo dõi đối tượng (ví dụ 141 tạm ứng → nhân viên, bắt buộc; 1388 → tự chọn, không bắt buộc): chọn đối tượng ngay dưới TK của dòng.",
+            "Nếu chi phí thuộc một dự án: chọn \"Dự án\" (không bắt buộc). Hệ thống chỉ ghi mã dự án trên dòng Nợ chi phí, không đổi TK.",
             "Kiểm tra ngày hạch toán (mặc định bằng ngày xuất)."
           ],
-          "expected": "Bút toán dự kiến: Nợ TK đã chọn / Có TK kho, giá trị = số lượng × giá vốn bình quân hiện tại.",
-          "note": "TK 131 bắt buộc chọn khách hàng. Xuất cho dự án ghi vào TK 154 phải dùng mục đích \"Xuất dùng cho dự án\" để ghi nhận chi phí dở dang đúng dự án.",
-          "links": [{ "label": "Mở Tạo phiếu xuất", "route": "warehouse.stock-exits.create" }]
+          "expected": "Bút toán dự kiến: Nợ TK đã chọn (kèm đối tượng, dự án nếu có) / Có TK kho của sản phẩm, giá trị = số lượng × giá vốn bình quân hiện tại. Mỗi dòng hàng là một cặp dòng bút toán, không gom các dòng khác đối tượng.",
+          "note": "TK 131 bắt buộc có khách hàng (trên phiếu hoặc đối tượng của dòng). TK bắt buộc đối tượng mà chưa chọn thì vẫn lưu nháp được, nhưng không xác nhận được. Xuất vào chi phí dở dang dự án (Nợ 154) phải dùng mục đích \"Xuất dùng cho dự án\"; xuất khác có dự án không tạo chi phí dở dang.",
+          "links": [
+            {
+              "label": "Mở Tạo phiếu xuất",
+              "route": "warehouse.stock-exits.create"
+            }
+          ]
         },
         {
           "code": "HD-3",
@@ -114,7 +145,12 @@
           ],
           "expected": "Số phiếu giữ nguyên; chỉ còn một bút toán hiệu lực; lịch sử bút toán cũ và bút toán đảo vẫn được lưu.",
           "note": "Chỉ áp dụng cho xuất khác, dùng nội bộ, chi phí bán hàng, chi phí quản lý và phiếu không gắn đơn bán. Phiếu xuất bán hàng, xuất dự án, điều chuyển: dùng Hủy phiếu. Bị chặn nếu kỳ của ngày chứng từ hoặc ngày hạch toán đã khóa, hoặc serial đã thay đổi trạng thái.",
-          "links": [{ "label": "Mở Xuất kho", "route": "warehouse.stock-exits.index" }]
+          "links": [
+            {
+              "label": "Mở Xuất kho",
+              "route": "warehouse.stock-exits.index"
+            }
+          ]
         },
         {
           "code": "HD-6",
@@ -125,7 +161,12 @@
           ],
           "expected": "Số phiếu giữ nguyên, chỉ còn một bút toán hiệu lực.",
           "note": "Bị chặn nếu hàng của phiếu đã được xuất ở giao dịch phát sinh sau (giá vốn các phiếu xuất đó đã tính theo phiếu nhập này). Khi đó cần hủy các phiếu xuất liên quan trước. Hệ thống không tự tính lại giá vốn lịch sử.",
-          "links": [{ "label": "Mở Nhập kho", "route": "warehouse.stock-entries.index" }]
+          "links": [
+            {
+              "label": "Mở Nhập kho",
+              "route": "warehouse.stock-entries.index"
+            }
+          ]
         },
         {
           "code": "HD-7",
@@ -156,6 +197,19 @@
           ],
           "expected": "Người không có quyền ghi sổ không thấy nút \"Lưu, xác nhận & ghi sổ\"; hệ thống từ chối nếu gửi yêu cầu ghi sổ.",
           "note": "Quản trị viên cấp quyền theo đúng người phụ trách. Hệ thống không tự cấp quyền."
+        },
+        {
+          "code": "HD-9",
+          "title": "Cấu hình đối tượng kế toán của tài khoản",
+          "path": "Kế toán → Danh mục tài khoản",
+          "steps": [
+            "Bấm \"Sửa\" ở TK cần cấu hình.",
+            "Chọn \"Đối tượng theo dõi\": Khách hàng, Nhà cung cấp, Nhân viên hoặc Tự chọn (KH/NCC/NV).",
+            "Tích \"Bắt buộc chọn đối tượng\" nếu mọi phiếu dùng TK này phải có đối tượng.",
+            "Lưu. Cột \"Đối tượng\" của danh mục hiện cấu hình; dấu * là bắt buộc."
+          ],
+          "expected": "Phiếu nhập khác / xuất khác / dùng nội bộ hiện ô chọn đối tượng theo cấu hình; xác nhận phiếu thiếu đối tượng bắt buộc sẽ bị chặn.",
+          "note": "Cấu hình ban đầu: 131 khách hàng (bắt buộc), 331 nhà cung cấp (bắt buộc), 141 nhân viên (bắt buộc), 334 nhân viên (không bắt buộc), 1388 tự chọn (không bắt buộc). Hiện chỉ áp dụng cho phiếu kho thủ công; màn bút toán thủ công chưa đổi."
         }
       ]
     }

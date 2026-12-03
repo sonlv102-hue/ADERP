@@ -51,6 +51,7 @@ abstract class ManualInventoryTestCase extends TestCase
             AccountCode::firstOrCreate(['code' => $code], ['name' => "TK {$code}", 'type' => $type,
                 'normal_balance' => in_array($type, ['asset', 'expense']) ? 'debit' : 'credit', 'is_detail' => $detail, 'is_active' => true]);
         }
+        \App\Services\Inventory\LinePartnerRules::applyDefaults(); // như production sau migration 900257
         $this->wh = Warehouse::create(['code' => 'WH-MIT', 'name' => 'Kho MIT', 'is_active' => true]);
         $cat = ProductCategory::create(['name' => 'Cat']);
         $this->p1 = Product::create(['code' => 'SP-MIT1', 'name' => 'Cáp', 'category_id' => $cat->id, 'cost_price' => 0, 'vat_percent' => 10]);

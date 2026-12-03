@@ -24,7 +24,8 @@ class InventoryJournalLines
     public function entry(StockEntry $entry): array
     {
         $lines = [];
-        $credits = []; // TK Có => số tiền (nhập khác: TK theo dòng hoặc TK chung)
+        $credits = []; // "TK|đối tượng" => số tiền (nhập khác: TK theo dòng hoặc TK chung)
+        $n = 0;
         $manualOther = $entry->isManual() && ! $entry->isManualPurchase() && ! $entry->isManualProjectReturn();
 
         foreach ($entry->items as $item) {
@@ -44,7 +45,13 @@ class InventoryJournalLines
                             'description' => "Thuế GTGT đầu vào {$item->product?->name}"];
             }
             $acc = $manualOther ? ($item->counter_account_code ?: $entry->credit_account_code) : '';
-            $credits[$acc] = ($credits[$acc] ?? 0) + max(0, $exclRounded) + max(0, $taxRounded);
+            // Nhập khác: gom theo TK Có + đối tượng — không gom chung dòng khác đối tượng
+            $partner = $manualOther && $acc
+                ? LinePartnerRules::resolve($acc, $item->partner_type, $item->partner_id, null, 'Dòng ' . (++$n))
+                : [];
+            $key = $acc . '|' . ($partner['partner_type'] ?? '') . '|' . ($partner['partner_id'] ?? '');
+            $credits[$key] ??= ['account' => $acc, 'amount' => 0, 'partner' => $partner];
+            $credits[$key]['amount'] += max(0, $exclRounded) + max(0, $taxRounded);
         }
 
         // Bên Có = tổng các dòng Nợ đã làm tròn → bút toán luôn cân
@@ -59,9 +66,10 @@ class InventoryJournalLines
                         'description' => "Nhập lại vật tư từ dự án {$projectCode} - phiếu {$entry->code}", 'project_id' => $entry->project_id];
         } elseif ($manualOther) {
             // Nhập khác (Có 711/3381/411/154...) — không qua công nợ NCC; gom theo TK Có
-            foreach ($credits as $acc => $amount) {
-                if ($amount > 0) {
-                    $lines[] = ['account' => $acc, 'debit' => 0, 'credit' => $amount, 'description' => "Nhập kho khác - phiếu {$entry->code}"];
+            foreach ($credits as $c) {
+                if ($c['amount'] > 0) {
+                    $lines[] = ['account' => $c['account'], 'debit' => 0, 'credit' => $c['amount'],
+                                'description' => "Nhập kho khác - phiếu {$entry->code}"] + $c['partner'];
                 }
             }
         } else {
@@ -82,36 +90,46 @@ class InventoryJournalLines
 
     /**
      * @param callable(\App\Models\StockExitItem): float $costOf giá vốn của dòng (ghi sổ: total_cost đã tính; preview: ước tính)
-     * @return array{lines: array, total: int, project: bool}
+     * accounts: TK Nợ/Có của từng dòng hàng (theo key của $exit->items) — lưu lại khi ghi sổ để hiển thị đúng TK đã hạch toán.
+     * @return array{lines: array, total: int, project: bool, accounts: array<int|string, array{0: string, 1: string}>}
      */
     public function exit(StockExit $exit, callable $costOf): array
     {
         if ($exit->issue_purpose === 'project_transfer') {
-            return ['lines' => [], 'total' => 0, 'project' => false]; // điều chuyển kho dự án không tạo bút toán
+            return ['lines' => [], 'total' => 0, 'project' => false, 'accounts' => []]; // điều chuyển kho dự án không tạo bút toán
         }
 
         $isProject = $this->isProjectScopedExit($exit);
         $projectId = $isProject ? $exit->project_id : null;
+        // Xuất khác / dùng nội bộ có chọn dự án: chỉ ghi chiều dự án trên dòng Nợ chi phí — không đổi TK, không WIP
+        $debitProjectId = $isProject || $exit->usesManualAccount() ? $exit->project_id : null;
         $header    = $this->exitDebitAccount($exit);
-        $ctx       = ['customer_id' => $exit->customer_id];
         $lines     = [];
+        $accounts  = [];
         $total     = 0;
+        $n         = 0;
 
-        foreach ($exit->items as $item) {
+        foreach ($exit->items as $k => $item) {
+            $n++;
+            $debit  = ($exit->usesManualAccount() ? $item->counter_account_code : null) ?: $header;
+            $credit = $this->exitInventoryAccount($item->product_id, $exit);
+            $accounts[$k] = [$debit, $credit];
             $cogs = (int) round($costOf($item));
             if ($cogs <= 0) {
                 continue;
             }
             $total += $cogs;
-            $debit = ($exit->usesManualAccount() ? $item->counter_account_code : null) ?: $header;
             $lines[] = ['account' => $debit, 'debit' => $cogs, 'credit' => 0,
                         'description' => $isProject ? "CP vật tư dự án {$item->product?->name}" : "Giá vốn {$item->product?->name}",
-                        'project_id' => $projectId] + CounterAccountRules::partner($debit, $ctx);
-            $lines[] = ['account' => $this->exitInventoryAccount($item->product_id, $exit), 'debit' => 0, 'credit' => $cogs,
+                        'project_id' => $debitProjectId]
+                + ($exit->usesManualAccount()
+                    ? LinePartnerRules::resolve($debit, $item->partner_type, $item->partner_id, $exit->customer_id, "Dòng {$n}")
+                    : []);
+            $lines[] = ['account' => $credit, 'debit' => 0, 'credit' => $cogs,
                         'description' => "Xuất kho {$item->product?->name}", 'project_id' => $projectId];
         }
 
-        return ['lines' => $lines, 'total' => $total, 'project' => $isProject];
+        return ['lines' => $lines, 'total' => $total, 'project' => $isProject, 'accounts' => $accounts];
     }
 
     public function exitDescription(StockExit $exit, bool $isProject): string

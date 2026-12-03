@@ -165,6 +165,11 @@
             <span class="text-gray-500">TK Nợ chung</span>
             <p class="font-medium text-gray-900 mt-0.5">{{ exit.debit_account }}</p>
           </div>
+          <div v-if="exit.project">
+            <span class="text-gray-500">Dự án</span>
+            <p class="font-medium text-gray-900 mt-0.5">{{ exit.project.code }} - {{ exit.project.name }}</p>
+            <p v-if="['other', 'internal_use'].includes(exit.issue_purpose)" class="text-xs text-gray-400">Chỉ theo dõi trên dòng Nợ chi phí — không ghi chi phí dở dang (154)</p>
+          </div>
           <div>
             <span class="text-gray-500">Kho</span>
             <p class="font-medium text-gray-900 mt-0.5">{{ exit.warehouse?.name ?? '—' }}</p>
@@ -226,6 +231,8 @@
               <th class="text-left px-5 py-3 font-semibold text-gray-600">Đơn vị</th>
               <th class="text-left px-5 py-3 font-semibold text-gray-600">SL</th>
               <th class="text-left px-5 py-3 font-semibold text-gray-600">Giá vốn</th>
+              <th class="text-left px-5 py-3 font-semibold text-gray-600 min-w-[160px]">TK Nợ</th>
+              <th class="text-left px-5 py-3 font-semibold text-gray-600 min-w-[140px]" title="TK hàng tồn kho đã/ sẽ hạch toán — chỉ đọc">TK Có</th>
               <th class="text-left px-5 py-3 font-semibold text-gray-600">Thành tiền</th>
             </tr>
           </thead>
@@ -239,12 +246,17 @@
                 <td class="px-5 py-3 text-gray-600">
                   {{ formatVnd(item.source_cost ?? item.unit_price) }}
                   <span v-if="item.cost_source" class="ml-1 text-xs text-gray-400 uppercase">({{ item.cost_source }})</span>
-                  <p v-if="item.counter_account" class="text-xs text-gray-500 mt-0.5">TK Nợ: {{ item.counter_account }}</p>
                 </td>
+                <td class="px-5 py-3 text-gray-700">
+                  <span v-if="item.accounts_unresolved" class="text-xs text-amber-700">Chưa đủ căn cứ xác định theo dòng — xem bút toán của phiếu</span>
+                  <template v-else>{{ item.debit_account ?? '—' }}</template>
+                  <p v-if="item.partner" class="text-xs text-gray-500 mt-0.5">Đối tượng: {{ item.partner }}</p>
+                </td>
+                <td class="px-5 py-3 text-gray-700">{{ item.accounts_unresolved ? '' : (item.credit_account ?? '—') }}</td>
                 <td class="px-5 py-3 font-medium text-gray-900">{{ formatVnd(item.total) }}</td>
               </tr>
               <tr v-if="item.serials?.length" class="bg-blue-50">
-                <td colspan="6" class="px-5 py-2">
+                <td colspan="8" class="px-5 py-2">
                   <div class="flex flex-wrap gap-2">
                     <span
                       v-for="s in item.serials" :key="s.id"
@@ -263,12 +275,12 @@
               </tr>
             </template>
             <tr v-if="!exit.items?.length">
-              <td colspan="6" class="px-5 py-10 text-center text-gray-400">Không có hàng hóa</td>
+              <td colspan="8" class="px-5 py-10 text-center text-gray-400">Không có hàng hóa</td>
             </tr>
           </tbody>
           <tfoot v-if="exit.items?.length" class="bg-gray-50 border-t border-gray-200">
             <tr>
-              <td colspan="5" class="px-5 py-3 text-right font-semibold text-gray-700">Tổng cộng:</td>
+              <td colspan="7" class="px-5 py-3 text-right font-semibold text-gray-700">Tổng cộng:</td>
               <td class="px-5 py-3 font-bold text-gray-900">{{ formatVnd(grandTotal) }}</td>
             </tr>
           </tfoot>

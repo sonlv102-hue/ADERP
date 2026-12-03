@@ -63,6 +63,7 @@
               <th class="text-left px-5 py-3 font-semibold text-gray-600 w-40">Loại</th>
               <th class="text-left px-5 py-3 font-semibold text-gray-600 w-24">Dư nợ/có</th>
               <th class="text-left px-5 py-3 font-semibold text-gray-600 w-24">Chi tiết</th>
+              <th class="text-left px-5 py-3 font-semibold text-gray-600 min-w-[120px]" title="Đối tượng kế toán theo dõi — áp dụng cho phiếu nhập/xuất kho thủ công">Đối tượng</th>
               <th class="text-left px-5 py-3 font-semibold text-gray-600 w-20">Trạng thái</th>
               <th v-if="can('accounting.manage')" class="px-5 py-3 w-20" />
             </tr>
@@ -90,6 +91,11 @@
                   Chi tiết
                 </span>
               </td>
+              <td class="px-5 py-2.5 text-xs text-gray-600">
+                <template v-if="acc.partner_type">
+                  {{ PARTNER_LABELS[acc.partner_type] }}<span v-if="acc.partner_required" class="ml-1 font-semibold text-red-600" title="Bắt buộc chọn đối tượng">*</span>
+                </template>
+              </td>
               <td class="px-5 py-2.5">
                 <span :class="acc.is_active ? 'text-green-600' : 'text-gray-400'" class="text-xs font-medium">
                   {{ acc.is_active ? 'Hoạt động' : 'Tạm khóa' }}
@@ -100,7 +106,7 @@
               </td>
             </tr>
             <tr v-if="!filteredAccounts.length">
-              <td colspan="7" class="px-5 py-10 text-center text-gray-400">Không tìm thấy tài khoản nào</td>
+              <td colspan="8" class="px-5 py-10 text-center text-gray-400">Không tìm thấy tài khoản nào</td>
             </tr>
           </tbody>
         </table>
@@ -206,6 +212,21 @@
             </template>
           </div>
 
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Đối tượng theo dõi</label>
+              <select v-model="form.partner_type" class="erp-input">
+                <option :value="null">— Không theo dõi —</option>
+                <option v-for="(label, key) in PARTNER_LABELS" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </div>
+            <label class="flex items-center gap-2 text-sm font-medium text-gray-700 sm:mt-7">
+              <input type="checkbox" v-model="form.partner_required" :disabled="!form.partner_type" class="rounded" />
+              Bắt buộc chọn đối tượng
+            </label>
+          </div>
+          <p class="text-xs text-gray-400 -mt-2">Áp dụng cho phiếu nhập khác / xuất khác / dùng nội bộ. "Tự chọn" = kế toán chọn khách hàng, nhà cung cấp hoặc nhân viên trên từng dòng.</p>
+
           <div class="flex justify-end gap-3 pt-2">
             <button type="button" @click="closeModal" class="px-4 py-2 text-sm border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50">Hủy</button>
             <button type="submit" :disabled="form.processing" class="px-4 py-2 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50">
@@ -267,7 +288,10 @@ function submitImport() {
 const form = useForm({
   code: '', name: '', type: 'asset', normal_balance: 'debit',
   parent_code: '', is_detail: false, is_active: true,
+  partner_type: null, partner_required: false,
 });
+
+const PARTNER_LABELS = { customer: 'Khách hàng', supplier: 'Nhà cung cấp', employee: 'Nhân viên', any: 'Tự chọn (KH/NCC/NV)' };
 
 const filteredAccounts = computed(() => {
   return props.accounts.filter(a => {
@@ -304,6 +328,8 @@ function editAccount(acc) {
   form.name      = acc.name;
   form.is_detail = acc.is_detail;
   form.is_active = acc.is_active;
+  form.partner_type = acc.partner_type ?? null;
+  form.partner_required = !!acc.partner_required;
 }
 
 function closeModal() {

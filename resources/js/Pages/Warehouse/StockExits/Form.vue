@@ -162,6 +162,13 @@
                 />
               </FormField>
 
+              <!-- Dự án tùy chọn cho Xuất khác / Dùng nội bộ: chỉ là chiều theo dõi trên dòng Nợ chi phí -->
+              <FormField v-if="isManualPurpose" label="Dự án" optional :error="form.errors.project_id"
+                hint="Ghi mã dự án trên dòng Nợ chi phí để theo dõi. Không đổi TK, không tạo chi phí dở dang (154) — xuất vào 154 dùng mục đích &quot;Xuất dùng cho dự án&quot;.">
+                <RemoteSearchSelect v-model="form.project_id" :search-url="route('search.projects')"
+                  :display-text="initialProjectDisplay" placeholder="— Không gắn dự án —" :has-error="!!form.errors.project_id" />
+              </FormField>
+
               <!-- Kho đích (project_transfer only) -->
               <FormField v-if="form.issue_purpose === 'project_transfer'" label="Kho đích (kho dự án)" required :error="form.errors.to_warehouse_id">
                 <SearchableSelect
@@ -346,7 +353,7 @@
                   <th class="w-16 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">ĐVT</th>
                   <th class="w-20 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">SL</th>
                   <th class="w-32 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400" title="Giá trị hạch toán lấy theo giá vốn bình quân tại thời điểm xác nhận">Giá vốn dự kiến</th>
-                  <th v-if="showLineAccounts" class="min-w-[200px] px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400">TK Nợ của dòng</th>
+                  <th class="min-w-[220px] px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-400" title="TK Có = TK hàng tồn kho thực tế của sản phẩm — chỉ đọc">TK Nợ / TK Có</th>
                   <th class="w-32 px-3 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-400">Thành tiền</th>
                   <th class="w-8 px-3 py-3" />
                 </tr>
@@ -414,11 +421,19 @@
                         Chưa xác định giá vốn
                       </p>
                     </td>
-                    <td v-if="showLineAccounts" class="px-3 py-2.5">
-                      <RemoteSearchSelect v-model="item.counter_account_code" :display-text="item._accountName ?? ''" :search-url="route('search.account-codes')"
-                        :extra-params="{ detail_only: 1 }" placeholder="Theo TK chung" :has-error="!!form.errors[`items.${index}.counter_account_code`]"
-                        @change="opt => item._accountName = opt ? `${opt.code} - ${opt.label}` : ''" />
-                      <p v-if="form.errors[`items.${index}.counter_account_code`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${index}.counter_account_code`] }}</p>
+                    <td class="px-3 py-2.5 text-xs">
+                      <template v-if="showLineAccounts">
+                        <RemoteSearchSelect v-model="item.counter_account_code" :display-text="item._accountName ?? ''" :search-url="route('search.account-codes')"
+                          :extra-params="{ detail_only: 1 }" :placeholder="`Nợ: theo TK chung${form.cost_account ? ' (' + form.cost_account + ')' : ''}`" :has-error="!!form.errors[`items.${index}.counter_account_code`]"
+                          @change="opt => item._accountName = opt ? `${opt.code} - ${opt.label}` : ''" />
+                        <p v-if="form.errors[`items.${index}.counter_account_code`]" class="mt-1 text-xs text-red-600">{{ form.errors[`items.${index}.counter_account_code`] }}</p>
+                      </template>
+                      <p v-else class="text-gray-700"><span class="text-gray-400">Nợ:</span> {{ lineAcc[index]?.debit_name ?? '—' }}</p>
+                      <p class="mt-0.5 text-gray-500" title="TK hàng tồn kho thực tế của sản phẩm — không sửa trên phiếu"><span class="text-gray-400">Có:</span> {{ lineAcc[index]?.credit_name ?? '—' }}</p>
+                      <LinePartnerPicker v-if="isManualPurpose" class="mt-1.5"
+                        :rule="lineAcc[index]?.partner_type ? { type: lineAcc[index].partner_type, required: lineAcc[index].partner_required } : null"
+                        v-model:type="item.partner_type" v-model:id="item.partner_id" v-model:name="item._partnerName"
+                        :error="form.errors[`items.${index}.partner_id`] || form.errors[`items.${index}.partner_type`] || ''" />
                     </td>
                     <td class="px-3 py-2.5 text-right">
                       <p class="text-sm font-semibold text-gray-800">
@@ -441,7 +456,7 @@
 
                   <!-- Serial picker: chỉ hiển thị khi product.has_serial = true -->
                   <tr v-if="item._hasSerial && form.warehouse_id" class="bg-blue-50/40">
-                    <td :colspan="showLineAccounts ? 7 : 6" class="px-5 py-3">
+                    <td colspan="7" class="px-5 py-3">
                       <div class="flex items-start gap-3">
                         <span class="mt-0.5 shrink-0 text-xs font-semibold text-blue-700">
                           Serial <span class="font-normal text-gray-400">({{ item.serial_ids.length }}/{{ item.quantity }})</span>
@@ -478,7 +493,7 @@
               </tbody>
               <tfoot class="border-t-2 border-gray-100 bg-gray-50/40">
                 <tr>
-                  <td :colspan="showLineAccounts ? 5 : 4" class="px-5 py-3.5 text-right text-sm font-bold text-gray-700">Tổng cộng</td>
+                  <td colspan="5" class="px-5 py-3.5 text-right text-sm font-bold text-gray-700">Tổng cộng</td>
                   <td class="px-3 py-3.5 text-right text-lg font-bold text-primary-700">{{ formatVnd(grandTotal) }}</td>
                   <td />
                 </tr>
@@ -726,6 +741,7 @@ import RemoteSearchSelect from '@/Components/Shared/RemoteSearchSelect.vue';
 import { useCurrency } from '@/composables/useCurrency';
 import Modal from '@/Components/Shared/Modal.vue';
 import VoucherPreviewPanel from '@/Components/Shared/VoucherPreviewPanel.vue';
+import LinePartnerPicker from '@/Components/Shared/LinePartnerPicker.vue';
 
 const props = defineProps({
   nextCode: String,
@@ -806,6 +822,9 @@ const form = useForm({
     serial_ids:      item.serial_ids ?? [],
     counter_account_code: item.counter_account_code ?? null,
     _accountName:    item.counter_account_name ?? '',
+    partner_type:    item.partner_type ?? null,
+    partner_id:      item.partner_id ?? null,
+    _partnerName:    item.partner_name ?? '',
     _productDisplay: item.product_code ? `${item.product_code} - ${item.product_name}` : (item.product_name ?? ''),
     _unit:           item.product_unit ?? '',
     _qtyOnHand:      null,
@@ -1291,9 +1310,34 @@ function payload(d) {
   return {
     ...d,
     cost_account: manual ? d.cost_account : null,
-    items: d.items.map(it => ({ ...it, counter_account_code: manual && lineAccounts.value ? (it.counter_account_code ?? null) : null })),
+    items: d.items.map(it => ({
+      ...it,
+      counter_account_code: manual && lineAccounts.value ? (it.counter_account_code ?? null) : null,
+      partner_type: manual ? (it.partner_type ?? null) : null,
+      partner_id: manual ? (it.partner_id ?? null) : null,
+    })),
   };
 }
+
+// UAT_PHASE_2: TK Nợ/Có từng dòng (backend tính, cùng logic bút toán) + đối tượng kế toán theo cấu hình TK Nợ
+const lineAcc = ref([]);
+let lineAccTimer = null;
+async function loadLineAccounts() {
+  const d = payload(form.data());
+  try {
+    const res = await window.axios.post(route('warehouse.stock-exits.line-accounts'), {
+      issue_purpose: d.issue_purpose || null, item_usage_type: d.item_usage_type, cost_account: d.cost_account,
+      warehouse_id: d.warehouse_id || null,
+      items: d.items.map(it => ({ product_id: it.product_id, counter_account_code: it.counter_account_code })),
+    });
+    lineAcc.value = res.data.lines ?? [];
+  } catch { lineAcc.value = []; }
+}
+watch(() => JSON.stringify([form.issue_purpose, form.cost_account, lineAccounts.value,
+  form.items.map(i => [i.product_id, i.counter_account_code])]), () => {
+  clearTimeout(lineAccTimer);
+  lineAccTimer = setTimeout(loadLineAccounts, 300);
+}, { immediate: true });
 
 const previewPayload = () => payload(form.data());
 

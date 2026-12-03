@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Models\ProjectWipEntry;
 use App\Services\AccountingSettings;
 use App\Services\Inventory\CounterAccountRules;
+use App\Services\Inventory\LinePartnerRules;
 use App\Services\Inventory\StockEntryItemWriter;
 use App\Services\Inventory\VoucherJournalPostingService;
 use App\Services\StockService;
@@ -165,6 +166,9 @@ class ManualStockEntryController extends Controller
                     'serials'      => $i->serials->pluck('serial_number')->all(),
                     'counter_account_code' => $i->counter_account_code,
                     'counter_account_name' => $i->counter_account_code ? trim($i->counter_account_code . ' - ' . ($names[$i->counter_account_code] ?? '')) : null,
+                    'partner_type' => $i->partner_type,
+                    'partner_id'   => $i->partner_id,
+                    'partner_name' => LinePartnerRules::label($i->partner_type, $i->partner_id),
                 ])->values(),
             ] : null,
         ]);
@@ -189,6 +193,8 @@ class ManualStockEntryController extends Controller
             'items.*.tax_rate'    => ['nullable', 'numeric', 'in:0,5,8,10'],
             'items.*.tax_amount'  => ['nullable', 'numeric', 'min:0'],
             'items.*.counter_account_code' => ['nullable', 'string', 'max:20'],
+            'items.*.partner_type' => ['nullable', 'string', 'in:customer,supplier,employee'],
+            'items.*.partner_id'  => ['nullable', 'integer'],
             'items.*.serials'     => ['nullable', 'array'],
             'items.*.serials.*'   => ['nullable', 'string', 'max:100'],
         ], [
@@ -220,8 +226,13 @@ class ManualStockEntryController extends Controller
                 }
             }
         }
-        if ($data['kind'] !== 'other') { // TK theo dòng chỉ áp dụng cho "nhập khác"
-            foreach ($data['items'] as $i => $item) $data['items'][$i]['counter_account_code'] = null;
+        foreach ($data['items'] as $i => $item) { // TK + đối tượng theo dòng chỉ áp dụng cho "nhập khác"
+            $other = $data['kind'] === 'other';
+            $data['items'][$i]['counter_account_code'] = $other ? (($item['counter_account_code'] ?? null) ?: null) : null;
+            [$data['items'][$i]['partner_type'], $data['items'][$i]['partner_id']] = $other
+                ? LinePartnerRules::normalize($data['items'][$i]['counter_account_code'] ?: $data['credit_account_code'],
+                    $item['partner_type'] ?? null, $item['partner_id'] ?? null, "items.{$i}")
+                : [null, null];
         }
         $data['posting_date'] = $data['posting_date'] ?? $data['entry_date'];
         if ($data['kind'] !== 'project_return') {
@@ -313,6 +324,8 @@ class ManualStockEntryController extends Controller
                 'tax_amount' => $taxAmount,
                 'unit_cost'  => (float) $item['unit_price'],
                 'counter_account_code' => $item['counter_account_code'] ?? null,
+                'partner_type' => $item['partner_type'] ?? null,
+                'partner_id'   => $item['partner_id'] ?? null,
             ];
             $row = $writer ? $writer->put($attrs) : $entry->items()->create($attrs);
             foreach (array_filter($item['serials'] ?? [], fn ($s) => $s !== '' && $s !== null) as $serial) {

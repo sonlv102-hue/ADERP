@@ -14,13 +14,13 @@ use Illuminate\Validation\ValidationException;
  *  - 154 KHÔNG bắt buộc dự án. Phiếu xuất khác có chọn dự án + Nợ 154 → phải dùng mục đích "Xuất dùng cho dự án"
  *    (để ghi WIP), tránh 154 có dự án mà thiếu WIP.
  *  - 331x (NCC): nhập → dùng loại "Mua hàng của NCC"; xuất → dùng Trả hàng NCC (phiếu kho không có đối tượng NCC).
- *  - 131x (khách hàng): bắt buộc chọn khách hàng (dòng bút toán ghi đối tượng khách hàng). Phiếu nhập không có KH → chặn.
- *  - Các TK đối tượng nhân viên (141/334/1388...) chưa được kế toán xác nhận → chưa bắt buộc.
+ *  - 131x (khách hàng): bắt buộc có khách hàng (trên phiếu hoặc đối tượng của dòng). Phiếu nhập → dùng Trả hàng bán.
+ *  - Đối tượng theo TK (141/334/1388...): theo cấu hình Danh mục TK — xem LinePartnerRules.
  */
 class CounterAccountRules
 {
     /**
-     * @param array{direction: 'entry'|'exit', customer_id?: ?int, project_id?: ?int} $ctx
+     * @param array{direction: 'entry'|'exit', customer_id?: ?int, project_id?: ?int, has_customer?: bool} $ctx
      * @throws ValidationException
      */
     public static function assert(?string $code, string $field, array $ctx): void
@@ -49,21 +49,11 @@ class CounterAccountRules
                 : 'Xuất trả hàng cho NCC (TK 331) hãy dùng chứng từ Trả hàng NCC.',
             str_starts_with($code, '131') && $entry
                                            => 'TK 131 cần đối tượng khách hàng — phiếu nhập kho không có khách hàng, hãy dùng chứng từ Trả hàng bán.',
-            str_starts_with($code, '131') && empty($ctx['customer_id'])
+            str_starts_with($code, '131') && empty($ctx['customer_id']) && empty($ctx['has_customer'])
                                            => 'TK 131 bắt buộc chọn khách hàng.',
             str_starts_with($code, '154') && ! $entry && ! empty($ctx['project_id'])
                                            => 'Xuất cho dự án (Nợ 154 có dự án) hãy dùng mục đích "Xuất dùng cho dự án" để ghi chi phí dở dang.',
             default                        => null,
         };
-    }
-
-    /** Đối tượng kế toán ghi trên dòng bút toán theo TK (hiện chỉ 131 → khách hàng). */
-    public static function partner(string $code, array $ctx): array
-    {
-        if (str_starts_with($code, '131') && ! empty($ctx['customer_id'])) {
-            return ['partner_type' => 'customer', 'partner_id' => (int) $ctx['customer_id']];
-        }
-
-        return [];
     }
 }

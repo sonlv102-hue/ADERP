@@ -25,7 +25,7 @@
   .meta-row strong { color: #374151; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
   thead tr { background: #2563eb; color: white; }
-  thead th { padding: 7px 10px; text-align: left; font-size: 11px; font-weight: 600; }
+  thead th { padding: 7px 10px; text-align: left; font-size: 11px; font-weight: bold; }
   thead th.right { text-align: right; }
   tbody tr { border-bottom: 1px solid #e5e7eb; }
   tbody tr:nth-child(even) { background: #f9fafb; }
@@ -135,7 +135,7 @@ $grandTotal = $stockEntry->items->sum(fn($i) => $i->quantity * $i->unit_price);
       @foreach($stockEntry->items as $i => $item)
       <tr>
         <td>{{ $i + 1 }}</td>
-        <td style="font-family:monospace;font-size:10px">{{ $item->product->code }}</td>
+        <td style="font-size:10px">{{ $item->product->code }}</td>
         <td>{{ $item->product->name }}</td>
         <td>{{ $item->product->unit }}</td>
         <td class="right">{{ number_format($item->quantity) }}</td>

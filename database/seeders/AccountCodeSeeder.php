@@ -19,6 +19,9 @@ class AccountCodeSeeder extends Seeder
 
         // Deactivate các TK không còn dùng (không có trong danh mục chính thức)
         AccountCode::whereIn('code', $this->deactivated())->update(['is_active' => false]);
+
+        // Đối tượng kế toán theo TK (phiếu kho thủ công) — chỉ điền TK chưa cấu hình
+        \App\Services\Inventory\LinePartnerRules::applyDefaults();
     }
 
     private function accounts(): array

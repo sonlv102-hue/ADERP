@@ -15,11 +15,13 @@ class AccountCode extends Model
     protected $fillable = [
         'code', 'name', 'type', 'normal_balance', 'balance_type',
         'parent_code', 'level', 'is_detail', 'is_active', 'notes',
+        'partner_type', 'partner_required',
     ];
 
     protected $casts = [
         'is_detail' => 'boolean',
         'is_active' => 'boolean',
+        'partner_required' => 'boolean',
         'level'     => 'integer',
     ];
 

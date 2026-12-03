@@ -11,6 +11,7 @@ class StockEntryItem extends Model
     protected $fillable = [
         'stock_entry_id', 'purchase_order_item_id', 'project_id',
         'product_id', 'quantity', 'unit_price', 'unit_cost', 'tax_rate', 'tax_amount', 'counter_account_code',
+        'partner_type', 'partner_id',
     ];
 
     protected function casts(): array

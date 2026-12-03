@@ -25,11 +25,13 @@
   .meta-row strong { color: #374151; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
   thead tr { background: #2563eb; color: white; }
-  thead th { padding: 7px 10px; text-align: left; font-size: 11px; font-weight: 600; }
+  thead th { padding: 7px 6px; text-align: left; font-size: 10px; font-weight: bold; }
   thead th.right { text-align: right; }
   tbody tr { border-bottom: 1px solid #e5e7eb; }
   tbody tr:nth-child(even) { background: #f9fafb; }
-  tbody td { padding: 6px 10px; font-size: 11px; }
+  tbody td { padding: 6px 6px; font-size: 10px; }
+  .code { font-family: 'DejaVu Sans', sans-serif; font-size: 9px; }
+  .sub { font-size: 9px; color: #6b7280; }
   tbody td.right { text-align: right; }
   .serial-row td { background: #eff6ff; padding: 4px 10px; font-size: 10px; color: #1e40af; }
   tfoot tr { background: #f3f4f6; border-top: 2px solid #2563eb; }
@@ -100,6 +102,9 @@ $grandTotal = $stockExit->items->sum(fn($i) => $i->bookedAmount()); // = giá tr
       @if($stockExit->reason)
       <div class="meta-row"><strong>Lý do:</strong> {{ $stockExit->reason }}</div>
       @endif
+      @if($stockExit->project)
+      <div class="meta-row"><strong>Dự án:</strong> {{ $stockExit->project->code }} - {{ $stockExit->project->name }}</div>
+      @endif
       <div class="meta-row"><strong>Người tạo:</strong> {{ $stockExit->creator->name }}</div>
     </div>
     <div class="meta-box">
@@ -124,29 +129,38 @@ $grandTotal = $stockExit->items->sum(fn($i) => $i->bookedAmount()); // = giá tr
   <table>
     <thead>
       <tr>
-        <th style="width:30px">#</th>
-        <th style="width:80px">Mã SP</th>
+        <th style="width:20px">#</th>
+        <th style="width:70px">Mã SP</th>
         <th>Tên sản phẩm</th>
-        <th style="width:50px">ĐVT</th>
-        <th class="right" style="width:50px">SL</th>
-        <th class="right" style="width:90px">Đơn giá</th>
-        <th class="right" style="width:90px">Thành tiền</th>
+        <th style="width:36px">ĐVT</th>
+        <th class="right" style="width:34px">SL</th>
+        <th class="right" style="width:72px">Đơn giá</th>
+        <th style="width:44px">TK Nợ</th>
+        <th style="width:44px">TK Có</th>
+        <th class="right" style="width:82px">Thành tiền</th>
       </tr>
     </thead>
     <tbody>
-      @foreach($stockExit->items as $i => $item)
+      @foreach($stockExit->items->values() as $i => $item)
+      @php $partnerLabel = \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id); @endphp
       <tr>
         <td>{{ $i + 1 }}</td>
-        <td style="font-family:monospace;font-size:10px">{{ $item->product->code }}</td>
-        <td>{{ $item->product->name }}</td>
+        <td class="code">{{ $item->product->code }}</td>
+        <td>{{ $item->product->name }}@if($partnerLabel)<div class="sub">Đối tượng: {{ $partnerLabel }}</div>@endif</td>
         <td>{{ $item->product->unit }}</td>
         <td class="right">{{ number_format($item->quantity) }}</td>
         <td class="right">{{ number_format($item->bookedUnitCost(), 0, ',', '.') }}</td>
+        @if($lineAccounts[$i]['unresolved'] ?? false)
+        <td colspan="2" style="font-size:9px;color:#92400e">Chưa đủ căn cứ theo dòng – xem bút toán</td>
+        @else
+        <td>{{ $lineAccounts[$i]['debit'] ?? '' }}</td>
+        <td>{{ $lineAccounts[$i]['credit'] ?? '' }}</td>
+        @endif
         <td class="right">{{ number_format($item->bookedAmount(), 0, ',', '.') }}</td>
       </tr>
       @if($item->serials->count())
       <tr class="serial-row">
-        <td colspan="7">
+        <td colspan="9">
           Serial: {{ $item->serials->pluck('serial_number')->join(', ') }}
         </td>
       </tr>
@@ -155,7 +169,7 @@ $grandTotal = $stockExit->items->sum(fn($i) => $i->bookedAmount()); // = giá tr
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="6" style="text-align:right">Tổng cộng:</td>
+        <td colspan="8" style="text-align:right">Tổng cộng:</td>
         <td class="right">{{ number_format($grandTotal, 0, ',', '.') }} đ</td>
       </tr>
     </tfoot>
