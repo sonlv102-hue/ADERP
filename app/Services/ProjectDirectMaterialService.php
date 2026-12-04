@@ -8,9 +8,11 @@ use App\Models\InventoryBalance;
 use App\Models\Project;
 use App\Models\ProjectDirectMaterial;
 use App\Models\ProjectWipEntry;
+use App\Models\PurchaseInvoiceItem;
 use App\Services\AccountingSettings;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ProjectDirectMaterialService
 {
@@ -42,10 +44,6 @@ class ProjectDirectMaterialService
         $handling = DirectMaterialHandlingType::from($data['handling_type']);
         $postImmediately = $data['post_immediately'] ?? true;
 
-        if ($handling === DirectMaterialHandlingType::InvoiceLink) {
-            $this->assertNoDoublePost($data['purchase_invoice_item_id'] ?? null);
-        }
-
         $creditCode = $data['credit_account_code']
             ?? ($data['payment_method'] ?? null ? self::PAYMENT_METHODS[$data['payment_method']] ?? null : null);
 
@@ -53,6 +51,10 @@ class ProjectDirectMaterialService
         $vatAmount = (float) ($data['vat_amount'] ?? round($total * $vatRate / 100, 2));
 
         return DB::transaction(function () use ($project, $data, $total, $handling, $postImmediately, $creditCode, $vatRate, $vatAmount) {
+            if ($handling === DirectMaterialHandlingType::InvoiceLink) {
+                $this->assertInvoiceLinkUnderLock($project, $data['purchase_invoice_item_id'] ?? null);
+            }
+
             $material = ProjectDirectMaterial::create([
                 'project_id'               => $project->id,
                 'product_id'               => $data['product_id'] ?? null,
@@ -94,31 +96,41 @@ class ProjectDirectMaterialService
      */
     public function postExisting(ProjectDirectMaterial $material): void
     {
-        if ($material->status !== 'draft') {
-            throw new \RuntimeException('Chỉ có thể ghi nhận vật tư phát sinh đang ở trạng thái nháp.');
-        }
-
-        if ($material->handling_type !== DirectMaterialHandlingType::JournalEntry) {
-            $material->update(['status' => 'active']);
-            return;
-        }
-
-        if (empty($material->credit_account_code)) {
-            throw new \RuntimeException('Phải chọn hình thức ghi nhận / tài khoản Có trước khi ghi nhận.');
-        }
-
         DB::transaction(function () use ($material) {
-            $total = (float) $material->total_amount;
+            // Đọc lại dưới khóa: hai yêu cầu ghi nhận đồng thời không cùng thấy trạng thái nháp.
+            $locked = ProjectDirectMaterial::whereKey($material->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'draft') {
+                throw new \RuntimeException('Chỉ có thể ghi nhận vật tư phát sinh đang ở trạng thái nháp.');
+            }
+
+            if ($locked->handling_type === DirectMaterialHandlingType::InvoiceLink) {
+                $this->assertInvoiceLinkUnderLock($locked->project, $locked->purchase_invoice_item_id, $locked->id);
+                $locked->update(['status' => 'active']);
+                return;
+            }
+
+            if ($locked->handling_type !== DirectMaterialHandlingType::JournalEntry) {
+                $locked->update(['status' => 'active']);
+                return;
+            }
+
+            if (empty($locked->credit_account_code)) {
+                throw new \RuntimeException('Phải chọn hình thức ghi nhận / tài khoản Có trước khi ghi nhận.');
+            }
+
+            $total = (float) $locked->total_amount;
             $je = $this->postJournalEntry(
-                $material->project,
-                $material,
+                $locked->project,
+                $locked,
                 $total,
-                (float) ($material->vat_amount ?? 0),
-                $material->occurrence_date->format('Y-m-d'),
-                $material->credit_account_code
+                (float) ($locked->vat_amount ?? 0),
+                $locked->occurrence_date->format('Y-m-d'),
+                $locked->credit_account_code
             );
-            $material->update(['journal_entry_id' => $je->id, 'status' => 'active']);
+            $locked->update(['journal_entry_id' => $je->id, 'status' => 'active']);
         });
+
+        $material->refresh();
     }
 
     /**
@@ -249,12 +261,31 @@ class ProjectDirectMaterialService
         return $je;
     }
 
-    private function assertNoDoublePost(?int $invoiceItemId): void
+    /**
+     * invoice_link bắt buộc trỏ tới một dòng HĐ mua tồn tại, có dự án hiệu lực trùng dự án đang ghi vật tư,
+     * và chưa có vật tư active khác liên kết cùng dòng. Gọi trong transaction: khóa dòng HĐ (FOR UPDATE)
+     * để create() và postExisting() đồng thời trên cùng dòng phải chạy tuần tự qua kiểm tra trùng.
+     * Dự án hiệu lực = project_id của dòng, fallback header — giống PurchaseInvoiceService khi ghi bút toán/WIP.
+     */
+    private function assertInvoiceLinkUnderLock(Project $project, mixed $invoiceItemId, ?int $exceptMaterialId = null): void
     {
-        if (! $invoiceItemId) return;
+        $item = $invoiceItemId ? PurchaseInvoiceItem::whereKey($invoiceItemId)->lockForUpdate()->first() : null;
+        if (! $item) {
+            throw ValidationException::withMessages([
+                'purchase_invoice_item_id' => 'Liên kết HĐ mua phải chọn một dòng hóa đơn mua tồn tại.',
+            ]);
+        }
 
-        $exists = ProjectDirectMaterial::where('purchase_invoice_item_id', $invoiceItemId)
+        $effectiveProjectId = $item->project_id ?? $item->invoice?->project_id;
+        if ((int) $effectiveProjectId !== (int) $project->id) {
+            throw ValidationException::withMessages([
+                'purchase_invoice_item_id' => 'Dòng hóa đơn mua này không thuộc dự án hiện tại — không thể liên kết chéo dự án.',
+            ]);
+        }
+
+        $exists = ProjectDirectMaterial::where('purchase_invoice_item_id', $item->id)
             ->where('status', 'active')
+            ->when($exceptMaterialId, fn ($q) => $q->whereKeyNot($exceptMaterialId))
             ->exists();
 
         if ($exists) {

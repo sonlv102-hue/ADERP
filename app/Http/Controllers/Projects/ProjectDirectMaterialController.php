@@ -32,7 +32,7 @@ class ProjectDirectMaterialController extends Controller
             'payment_method'           => ['nullable', 'in:cash,bank,advance,payable,misc'],
             'supplier_id'              => ['nullable', 'exists:suppliers,id'],
             'credit_account_code'      => ['nullable', 'string', 'max:20'],
-            'purchase_invoice_item_id' => ['nullable', 'exists:purchase_invoice_items,id'],
+            'purchase_invoice_item_id' => ['nullable', 'required_if:handling_type,invoice_link', 'integer', 'exists:purchase_invoice_items,id'],
             'notes'                    => ['nullable', 'string', 'max:1000'],
             'source_document_ref'      => ['nullable', 'string', 'max:255'],
             'post_immediately'         => ['nullable', 'boolean'],
@@ -90,6 +90,9 @@ class ProjectDirectMaterialController extends Controller
             $this->service->postExisting($directMaterial);
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Nút "Ghi nhận" không có form — trả lỗi liên kết HĐ mua qua flash để hiện rõ trên trang.
+            return back()->with('error', collect($e->errors())->flatten()->first());
         }
 
         return back()->with('success', 'Đã ghi nhận vật tư phát sinh.');

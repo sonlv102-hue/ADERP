@@ -8,7 +8,10 @@ use App\Models\Customer;
 use App\Models\Product;
 use App\Models\Project;
 use App\Models\ProjectDirectMaterial;
+use App\Models\JournalEntry;
 use App\Models\ProjectWipEntry;
+use App\Models\PurchaseInvoice;
+use App\Models\PurchaseInvoiceItem;
 use App\Models\PurchaseOrder;
 use App\Models\StockEntry;
 use App\Models\StockExit;
@@ -16,8 +19,10 @@ use App\Models\StockExitItem;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\ProjectDirectMaterialService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /**
@@ -31,6 +36,7 @@ use Tests\TestCase;
  * TC8: journal_entry + payment_method=cash, không VAT — JE Nợ154/Có1111, không tạo stock_movement
  * TC9: journal_entry + payment_method=payable, có VAT — JE Nợ154/Nợ1331/Có3311, WIP = phần trước VAT
  * TC10: post_immediately=false → lưu nháp không JE/WIP; gọi route post → ghi nhận JE+WIP
+ * TC11-15: invoice_link — chặn liên kết chéo dự án, thiếu/sai ID dòng HĐ; vẫn chặn liên kết trùng
  */
 class ProjectDirectMaterialTest extends TestCase
 {
@@ -159,6 +165,7 @@ class ProjectDirectMaterialTest extends TestCase
             'unit_price'      => 150000,
             'occurrence_date' => '2026-06-15',
             'handling_type'   => 'invoice_link',
+            'purchase_invoice_item_id' => $this->invoiceLine($this->project)->id,
             'notes'           => 'Liên kết HĐ 123',
         ]);
 
@@ -372,5 +379,247 @@ class ProjectDirectMaterialTest extends TestCase
         $wip = ProjectWipEntry::where('source_type', ProjectDirectMaterial::class)->where('source_id', $mat->id)->first();
         $this->assertNotNull($wip);
         $this->assertEquals(400000, (float) $wip->amount);
+    }
+
+    // ─── TC11-15: invoice_link — ràng buộc dòng HĐ mua ───────────────────────
+
+    /** Dòng HĐ mua TK 154; $lineProject = null → dòng không ghi dự án, dùng dự án của header. */
+    private function invoiceLine(Project $headerProject, ?Project $lineProject = null, bool $lineHasProject = true): PurchaseInvoiceItem
+    {
+        $supplier = Supplier::firstOrCreate(['code' => 'NCC-T01'], ['name' => 'NCC Test']);
+        $po = PurchaseOrder::create([
+            'code' => 'MH-T'.(PurchaseOrder::max('id') + 1), 'supplier_id' => $supplier->id, 'warehouse_id' => $this->warehouse->id,
+            'order_date' => '2026-06-15', 'status' => 'sent', 'total' => 150000, 'created_by' => $this->user->id,
+        ]);
+        $invoice = PurchaseInvoice::create([
+            'code' => 'HDM-T'.(PurchaseInvoice::max('id') + 1), 'supplier_id' => $supplier->id, 'purchase_order_id' => $po->id,
+            'project_id' => $headerProject->id, 'invoice_type' => 'project_construction',
+            'expense_account_code' => '154', 'invoice_date' => '2026-06-15',
+            'subtotal' => 150000, 'tax_amount' => 0, 'total' => 150000, 'status' => 'valid', 'created_by' => $this->user->id,
+        ]);
+
+        return $invoice->items()->create([
+            'description' => 'Vật tư HĐ', 'account_code' => '154',
+            'project_id' => $lineHasProject ? ($lineProject ?? $headerProject)->id : null,
+            'amount' => 150000, 'tax_amount' => 0,
+        ]);
+    }
+
+    private function otherProject(): Project
+    {
+        return Project::create([
+            'code' => 'DA-TEST-B', 'name' => 'Dự án B', 'status' => 'in_progress',
+            'customer_id' => $this->project->customer_id, 'created_by' => $this->user->id,
+        ]);
+    }
+
+    private function linkPayload(array $changes = []): array
+    {
+        return array_merge([
+            'product_name' => 'Vật tư HĐ', 'quantity' => 1, 'unit_price' => 150000,
+            'occurrence_date' => '2026-06-15', 'handling_type' => 'invoice_link',
+        ], $changes);
+    }
+
+    private function assertNothingCreated(int $jeBefore): void
+    {
+        $this->assertSame(0, ProjectDirectMaterial::count());
+        $this->assertSame(0, ProjectWipEntry::count());
+        $this->assertSame($jeBefore, JournalEntry::count());
+    }
+
+    public function test_tc11_invoice_link_rejects_line_from_another_project(): void
+    {
+        $projectB = $this->otherProject();
+        $lineOfA = $this->invoiceLine($this->project);
+        $jeBefore = JournalEntry::count();
+
+        $this->post(route('projects.projects.direct-materials.store', $projectB->id), $this->linkPayload(['purchase_invoice_item_id' => $lineOfA->id]))
+            ->assertSessionHasErrors('purchase_invoice_item_id');
+
+        $this->assertNothingCreated($jeBefore);
+    }
+
+    public function test_tc12_invoice_link_uses_line_project_before_header_project(): void
+    {
+        $projectB = $this->otherProject();
+        // Header thuộc A nhưng dòng ghi dự án B → dự án hiệu lực của dòng là B.
+        $line = $this->invoiceLine($this->project, $projectB);
+
+        $this->post(route('projects.projects.direct-materials.store', $this->project->id), $this->linkPayload(['purchase_invoice_item_id' => $line->id]))
+            ->assertSessionHasErrors('purchase_invoice_item_id');
+        $this->assertSame(0, ProjectDirectMaterial::count());
+
+        $this->post(route('projects.projects.direct-materials.store', $projectB->id), $this->linkPayload(['purchase_invoice_item_id' => $line->id]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, ProjectDirectMaterial::where('project_id', $projectB->id)->count());
+    }
+
+    public function test_tc13_invoice_link_line_without_project_falls_back_to_header(): void
+    {
+        $line = $this->invoiceLine($this->project, null, false);
+        $jeBefore = JournalEntry::count();
+
+        $this->post(route('projects.projects.direct-materials.store', $this->project->id), $this->linkPayload(['purchase_invoice_item_id' => $line->id]))
+            ->assertSessionHasNoErrors();
+
+        $mat = ProjectDirectMaterial::sole();
+        $this->assertSame($line->id, (int) $mat->purchase_invoice_item_id);
+        $this->assertNull($mat->journal_entry_id);
+        $this->assertSame($jeBefore, JournalEntry::count(), 'invoice_link không tạo thêm bút toán');
+        $this->assertSame(0, ProjectWipEntry::count());
+    }
+
+    public function test_tc14_invoice_link_requires_existing_line(): void
+    {
+        $jeBefore = JournalEntry::count();
+        $url = route('projects.projects.direct-materials.store', $this->project->id);
+
+        $this->post($url, $this->linkPayload())->assertSessionHasErrors('purchase_invoice_item_id');
+        $this->post($url, $this->linkPayload(['purchase_invoice_item_id' => 999999]))->assertSessionHasErrors('purchase_invoice_item_id');
+        $this->post($url, $this->linkPayload(['post_immediately' => false]))->assertSessionHasErrors('purchase_invoice_item_id');
+
+        $this->assertNothingCreated($jeBefore);
+    }
+
+    public function test_tc15_service_guards_invoice_link_for_every_caller(): void
+    {
+        $service = app(ProjectDirectMaterialService::class);
+        $lineOfB = $this->invoiceLine($this->otherProject());
+        $jeBefore = JournalEntry::count();
+
+        foreach ([null, 999999, $lineOfB->id] as $itemId) {
+            try {
+                $service->create($this->project, $this->linkPayload(['purchase_invoice_item_id' => $itemId]));
+                $this->fail("Service phải từ chối purchase_invoice_item_id={$itemId}");
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('purchase_invoice_item_id', $e->errors());
+            }
+        }
+        $this->assertNothingCreated($jeBefore);
+
+        // Chống liên kết trùng vẫn giữ nguyên.
+        $line = $this->invoiceLine($this->project);
+        $service->create($this->project, $this->linkPayload(['purchase_invoice_item_id' => $line->id]));
+        $this->post(route('projects.projects.direct-materials.store', $this->project->id), $this->linkPayload(['purchase_invoice_item_id' => $line->id]))
+            ->assertSessionHasErrors('general');
+        $this->assertSame(1, ProjectDirectMaterial::count());
+    }
+
+    // ─── TC16-21: ghi nhận (post) vật tư nháp — kiểm tra lại invoice_link ────────
+
+    private function postDraft(ProjectDirectMaterial $mat, ?Project $project = null)
+    {
+        return $this->post(route('projects.projects.direct-materials.post', [($project ?? $this->project)->id, $mat->id]));
+    }
+
+    /** Nháp invoice_link ghi thẳng DB — mô phỏng bản ghi cũ hoặc lách qua bước tạo. */
+    private function rawInvoiceLinkDraft(?int $invoiceItemId, ?Project $project = null): ProjectDirectMaterial
+    {
+        return ProjectDirectMaterial::create([
+            'project_id' => ($project ?? $this->project)->id, 'product_name' => 'Nháp cũ', 'quantity' => 1,
+            'unit_price' => 150000, 'total_amount' => 150000, 'occurrence_date' => '2026-06-15',
+            'handling_type' => 'invoice_link', 'purchase_invoice_item_id' => $invoiceItemId,
+            'status' => 'draft', 'created_by' => $this->user->id,
+        ]);
+    }
+
+    private function assertNoPostingSideEffects(int $jeBefore): void
+    {
+        $this->assertSame($jeBefore, JournalEntry::count(), 'Không phát sinh bút toán');
+        $this->assertSame(0, ProjectWipEntry::count(), 'Không phát sinh WIP');
+    }
+
+    public function test_tc16_posting_two_drafts_of_same_invoice_line_activates_only_one(): void
+    {
+        $line = $this->invoiceLine($this->project);
+        $service = app(ProjectDirectMaterialService::class);
+        $payload = $this->linkPayload(['purchase_invoice_item_id' => $line->id, 'post_immediately' => false]);
+        $first = $service->create($this->project, $payload);
+        $second = $service->create($this->project, $payload);
+        $jeBefore = JournalEntry::count();
+
+        $this->postDraft($first)->assertSessionHas('success');
+        $this->postDraft($second)->assertSessionHas('error');
+
+        $this->assertSame('active', $first->fresh()->status);
+        $this->assertSame('draft', $second->fresh()->status);
+        $this->assertSame(1, ProjectDirectMaterial::where('purchase_invoice_item_id', $line->id)->where('status', 'active')->count());
+        $this->assertNoPostingSideEffects($jeBefore);
+    }
+
+    public function test_tc17_posting_legacy_invoice_link_draft_without_line_is_rejected(): void
+    {
+        $jeBefore = JournalEntry::count();
+        // ID không tồn tại không thể lưu (FK purchase_invoice_items) — chỉ còn ca thiếu ID.
+        $draft = $this->rawInvoiceLinkDraft(null);
+        $this->postDraft($draft)->assertSessionHas('error', 'Liên kết HĐ mua phải chọn một dòng hóa đơn mua tồn tại.');
+        $this->assertSame('draft', $draft->fresh()->status);
+        $this->assertNoPostingSideEffects($jeBefore);
+    }
+
+    public function test_tc18_posting_valid_invoice_link_draft_succeeds_without_journal(): void
+    {
+        $line = $this->invoiceLine($this->project);
+        $draft = $this->rawInvoiceLinkDraft($line->id);
+        $jeBefore = JournalEntry::count();
+
+        $this->postDraft($draft)->assertSessionHas('success');
+
+        $draft->refresh();
+        $this->assertSame('active', $draft->status);
+        $this->assertNull($draft->journal_entry_id);
+        $this->assertNoPostingSideEffects($jeBefore);
+    }
+
+    public function test_tc19_posting_cross_project_invoice_link_draft_is_rejected(): void
+    {
+        $lineOfB = $this->invoiceLine($this->otherProject());
+        $draft = $this->rawInvoiceLinkDraft($lineOfB->id);
+        $before = $draft->fresh()->getAttributes();
+        $jeBefore = JournalEntry::count();
+
+        $this->postDraft($draft)->assertSessionHas('error');
+
+        $this->assertSame($before, $draft->fresh()->getAttributes(), 'Bản ghi bị từ chối phải giữ nguyên');
+        $this->assertNoPostingSideEffects($jeBefore);
+    }
+
+    public function test_tc20_reposting_has_no_side_effects(): void
+    {
+        // invoice_link: ghi nhận lần 2 bị chặn, không đổi gì.
+        $line = $this->invoiceLine($this->project);
+        $link = $this->rawInvoiceLinkDraft($line->id);
+        $this->postDraft($link)->assertSessionHas('success');
+        $this->postDraft($link)->assertSessionHas('error');
+        $this->assertSame(1, ProjectDirectMaterial::where('status', 'active')->count());
+        $this->assertSame(0, ProjectWipEntry::count());
+
+        // journal_entry: ghi nhận lần 2 không tạo thêm bút toán/WIP.
+        $this->post(route('projects.projects.direct-materials.store', $this->project->id), [
+            'product_name' => 'VT nháp', 'quantity' => 1, 'unit_price' => 400000, 'occurrence_date' => '2026-06-15',
+            'handling_type' => 'journal_entry', 'payment_method' => 'bank', 'post_immediately' => false,
+        ])->assertSessionHasNoErrors();
+        $je = ProjectDirectMaterial::where('handling_type', 'journal_entry')->sole();
+        $this->postDraft($je)->assertSessionHas('success');
+        $jeCount = JournalEntry::count();
+        $this->postDraft($je)->assertSessionHas('error');
+        $this->assertSame($jeCount, JournalEntry::count());
+        $this->assertSame(1, ProjectWipEntry::count());
+    }
+
+    public function test_tc21_tracking_only_draft_still_posts(): void
+    {
+        $this->post(route('projects.projects.direct-materials.store', $this->project->id), [
+            'product_name' => 'VT theo dõi', 'quantity' => 2, 'unit_price' => 50000, 'occurrence_date' => '2026-06-15',
+            'handling_type' => 'tracking_only', 'post_immediately' => false,
+        ])->assertSessionHasNoErrors();
+        $mat = ProjectDirectMaterial::sole();
+        $jeBefore = JournalEntry::count();
+
+        $this->postDraft($mat)->assertSessionHas('success');
+
+        $this->assertSame('active', $mat->fresh()->status);
+        $this->assertNoPostingSideEffects($jeBefore);
     }
 }
