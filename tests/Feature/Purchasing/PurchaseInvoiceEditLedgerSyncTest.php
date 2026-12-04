@@ -4,6 +4,7 @@ namespace Tests\Feature\Purchasing;
 
 use App\Enums\PurchaseInvoiceStatus;
 use App\Models\AccountCode;
+use App\Models\AccountingPeriod;
 use App\Models\Customer;
 use App\Models\JournalEntry;
 use App\Models\Project;
@@ -182,6 +183,27 @@ class PurchaseInvoiceEditLedgerSyncTest extends ManualInventoryTestCase
         app(AccountingService::class)->markPosted($je($postedInv));
         $this->delete(route('purchasing.purchase-invoices.destroy', $postedInv))->assertSessionMissing('error');
         $this->assertSame(0, ProjectWipEntry::where('source_id', $postedInv->id)->where('status', 'active')->count());
+    }
+
+    public function test_cancel_or_delete_in_locked_period_keeps_invoice_wip_and_journal_unchanged(): void
+    {
+        [$invoice] = $this->projectInvoice();
+        $je = JournalEntry::where('reference_type', 'purchase_invoice')->where('reference_id', $invoice->id)->sole();
+        app(AccountingService::class)->markPosted($je);
+        AccountingPeriod::updateOrCreate(['year' => now()->year, 'month' => now()->month], ['status' => 'locked']);
+        $state = fn () => [
+            PurchaseInvoice::find($invoice->id)?->status->value,
+            (int) ProjectWipEntry::where('source_type', PurchaseInvoice::class)->where('source_id', $invoice->id)->where('status', 'active')->sum('amount'),
+            $je->fresh()->status,
+            JournalEntry::where('reference_type', 'purchase_invoice')->where('reference_id', $invoice->id)->count(),
+        ];
+        $expected = ['valid', 100000, 'posted', 1];
+
+        $this->post(route('purchasing.purchase-invoices.transition', $invoice), ['status' => 'cancelled'])->assertSessionHas('error');
+        $this->assertSame($expected, $state());
+
+        $this->delete(route('purchasing.purchase-invoices.destroy', $invoice))->assertSessionHas('error');
+        $this->assertSame($expected, $state());
     }
 
     public function test_inventory_reconciliation_matches_balance_after_reversal(): void

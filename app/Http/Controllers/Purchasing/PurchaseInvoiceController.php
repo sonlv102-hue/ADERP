@@ -468,16 +468,22 @@ class PurchaseInvoiceController extends Controller
             return back()->with('error', 'Hóa đơn còn thanh toán chưa thu hồi. Vui lòng thu hồi toàn bộ thanh toán trước khi xóa.');
         }
 
-        DB::transaction(function () use ($purchaseInvoice) {
-            // Đảo JE dịch vụ (nếu có) trước khi xóa
-            $this->service->cleanupJeForDelete($purchaseInvoice);
-            foreach ($purchaseInvoice->attachments as $att) {
-                Storage::disk('public')->delete($att->file_path);
-                $att->delete();
-            }
-            $purchaseInvoice->payments()->delete(); // xóa cả voided records
-            $purchaseInvoice->delete();
-        });
+        $attachments = $purchaseInvoice->attachments;
+        try {
+            DB::transaction(function () use ($purchaseInvoice, $attachments) {
+                // Đảo JE dịch vụ (nếu có) trước khi xóa — kỳ khóa thì rollback toàn bộ
+                $this->service->cleanupJeForDelete($purchaseInvoice);
+                $attachments->each->delete();
+                $purchaseInvoice->payments()->delete(); // xóa cả voided records
+                $purchaseInvoice->delete();
+            });
+        } catch (\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+        // Xóa file sau khi DB đã commit (file không hoàn tác được)
+        foreach ($attachments as $att) {
+            Storage::disk('public')->delete($att->file_path);
+        }
 
         return redirect()->route('purchasing.purchase-invoices.index')
             ->with('success', 'Đã xóa hóa đơn đầu vào.');

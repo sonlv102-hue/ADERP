@@ -45,16 +45,27 @@ class PurchaseInvoiceService
             throw new \RuntimeException("Không thể chuyển sang trạng thái \"{$newStatus->label()}\".");
         }
 
-        $invoice->update(['status' => $newStatus]);
+        $oldStatus = $invoice->status;
+        try {
+            // Đổi trạng thái + hủy chi phí dở dang + đảo bút toán phải cùng thành công hoặc cùng hoàn tác
+            // (vd. kỳ đã khóa → giữ nguyên hóa đơn, chi phí dở dang và sổ cái).
+            DB::transaction(function () use ($invoice, $newStatus) {
+                $invoice->update(['status' => $newStatus]);
 
-        // Khi hóa đơn được duyệt hợp lệ: kiểm tra có cần post JE không (mua dịch vụ)
-        if ($newStatus === PurchaseInvoiceStatus::Valid) {
-            $this->postInvoiceEntryIfNeeded($invoice);
-        }
+                // Khi hóa đơn được duyệt hợp lệ: kiểm tra có cần post JE không (mua dịch vụ)
+                if ($newStatus === PurchaseInvoiceStatus::Valid) {
+                    $this->postInvoiceEntryIfNeeded($invoice);
+                }
 
-        // Khi hủy hóa đơn: đảo JE nếu đã post (trường hợp dịch vụ)
-        if ($newStatus === PurchaseInvoiceStatus::Cancelled) {
-            $this->reverseJournalAndWip($invoice, "Hủy hóa đơn {$invoice->code}");
+                // Khi hủy hóa đơn: đảo JE nếu đã post (trường hợp dịch vụ)
+                if ($newStatus === PurchaseInvoiceStatus::Cancelled) {
+                    $this->reverseJournalAndWip($invoice, "Hủy hóa đơn {$invoice->code}");
+                }
+            });
+        } catch (\Throwable $e) {
+            $invoice->status = $oldStatus; // model trong bộ nhớ khớp lại DB sau rollback
+            $invoice->syncOriginalAttribute('status');
+            throw $e;
         }
     }
 
