@@ -642,7 +642,7 @@ class StockExitController extends Controller
                     'debit_account'  => $lineAccounts[$k]['debit_name'] ?? null,
                     'credit_account' => $lineAccounts[$k]['credit_name'] ?? null,
                     'accounts_unresolved' => $lineAccounts[$k]['unresolved'] ?? false,
-                    'partner'        => \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id),
+                    'partner'        => $lineAccounts[$k]['partner'] ?? \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id),
                     'product_code' => $item->product->code,
                     'product_name' => $item->product->name,
                     'unit'         => $item->product->unit,

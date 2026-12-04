@@ -205,7 +205,7 @@ class CashFlowStatementService
         }
         $result = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.entry_date', '<', $before->toDateTimeString())
             ->whereIn('jel.account_code', $cashAccounts)
             ->selectRaw('COALESCE(SUM(jel.debit),0) as dr, COALESCE(SUM(jel.credit),0) as cr')
@@ -229,7 +229,7 @@ class CashFlowStatementService
         }
         $result = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.entry_date', '<=', $through->toDateTimeString())
             ->whereIn('jel.account_code', $cashAccounts)
             ->selectRaw('COALESCE(SUM(jel.debit),0) as dr, COALESCE(SUM(jel.credit),0) as cr')
@@ -371,7 +371,7 @@ class CashFlowStatementService
     {
         return DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from->toDateString(), $to->toDateString()])
             ->whereIn('jel.account_code', $cashAccounts)
             ->select('je.id as je_id', 'jel.account_code', 'jel.debit', 'jel.credit')

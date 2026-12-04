@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Nguyên tắc:
  * - Chỉ dùng EXACT account code, KHÔNG dùng prefix matching.
- * - Chỉ lấy bút toán status = 'posted'.
+ * - Lấy bút toán posted + reversed (gốc đã đảo) — cặp gốc/đảo triệt tiêu theo ngày hạch toán.
  * - Mọi phép tính dựa trên raw dr/cr tổng hợp, sau đó áp dụng normal_balance direction.
  */
 class AccountBalanceService
@@ -26,7 +26,7 @@ class AccountBalanceService
         $rows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
             ->join('account_codes as ac', 'ac.code', '=', 'jel.account_code')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereDate('je.entry_date', '<=', $asOf)
             ->select(
                 'jel.account_code',
@@ -60,7 +60,7 @@ class AccountBalanceService
     }
 
     /**
-     * Tổng phần dư Nợ thực tế (dr - cr > 0) từng TK trong danh sách.
+     * Tổng phần dư Nợ thực tế (dr - cr > 0) theo từng TK + đối tượng trong danh sách.
      * Dùng cho tài khoản lưỡng tính (131, 331): lấy phần TK đang dư Nợ → tài sản.
      * Không bị ảnh hưởng bởi normal_balance.
      */
@@ -72,14 +72,14 @@ class AccountBalanceService
 
         $rows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereDate('je.entry_date', '<=', $asOf)
             ->whereIn('jel.account_code', $codes)
             ->select(
                 'jel.account_code',
                 DB::raw('SUM(jel.debit) - SUM(jel.credit) as net')
             )
-            ->groupBy('jel.account_code')
+            ->groupBy('jel.account_code', 'jel.partner_type', 'jel.partner_id') // dư Nợ/Có tính riêng từng đối tượng, không bù trừ giữa các NCC/KH
             ->havingRaw('(SUM(jel.debit) - SUM(jel.credit)) > 0')
             ->get();
 
@@ -87,10 +87,10 @@ class AccountBalanceService
     }
 
     /**
-     * Tổng phần dư Có thực tế (cr - dr > 0) từng TK trong danh sách.
+     * Tổng phần dư Có thực tế (cr - dr > 0) theo từng TK + đối tượng trong danh sách.
      * Dùng cho tài khoản lưỡng tính (131, 331): lấy phần TK đang dư Có → nợ phải trả.
      */
-    public function getCreditExcessSum(string $asOf, array $codes): float
+    public function getCreditExcessSum(string $asOf, array $codes, bool $byPartner = true): float
     {
         if (empty($codes)) {
             return 0.0;
@@ -98,14 +98,11 @@ class AccountBalanceService
 
         $rows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereDate('je.entry_date', '<=', $asOf)
             ->whereIn('jel.account_code', $codes)
-            ->select(
-                'jel.account_code',
-                DB::raw('SUM(jel.credit) - SUM(jel.debit) as net')
-            )
-            ->groupBy('jel.account_code')
+            ->select(DB::raw('SUM(jel.credit) - SUM(jel.debit) as net'))
+            ->groupBy($byPartner ? ['jel.account_code', 'jel.partner_type', 'jel.partner_id'] : ['jel.account_code']) // dư Có tính riêng từng đối tượng
             ->havingRaw('(SUM(jel.credit) - SUM(jel.debit)) > 0')
             ->get();
 
@@ -119,7 +116,7 @@ class AccountBalanceService
      */
     public function getCreditOnlySum(string $asOf, array $codes): float
     {
-        return $this->getCreditExcessSum($asOf, $codes);
+        return $this->getCreditExcessSum($asOf, $codes, byPartner: false); // thuế: nghĩa vụ với NN, không tách theo đối tượng
     }
 
     /**
@@ -130,7 +127,7 @@ class AccountBalanceService
     {
         $row = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereDate('je.entry_date', '<=', $asOf)
             ->selectRaw('SUM(jel.debit) as total_dr, SUM(jel.credit) as total_cr')
             ->first();

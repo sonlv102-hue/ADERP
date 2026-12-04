@@ -34,7 +34,7 @@ class IntegrityValueReconciliation
         $lot = (float) (DB::table('project_inventory_lots')->where('status', '<>', 'cancelled')->selectRaw('SUM((received_qty - issued_qty) * COALESCE(unit_cost, 0)) v')->value('v') ?? 0);
         $book = (float) DB::table('stock_movements')->where('status', 'active')->sum('amount');
         $gl156 = DB::table('journal_entry_lines as l')->join('journal_entries as j', 'j.id', '=', 'l.journal_entry_id')
-            ->where('j.status', 'posted')->where('l.account_code', 'like', '156%')->groupBy('l.account_code')
+            ->whereIn('j.status', \App\Models\JournalEntry::LEDGER_STATUSES)->where('l.account_code', 'like', '156%')->groupBy('l.account_code')
             ->selectRaw('l.account_code, SUM(l.debit - l.credit) v')->pluck('v', 'account_code')->map(fn ($v) => round((float) $v, 2));
         $glTotal = (float) $gl156->sum();
 
@@ -109,7 +109,7 @@ class IntegrityValueReconciliation
         $mv = DB::table('stock_movements')->where('status', 'active')->groupBy('source_type', 'source_id')
             ->selectRaw('source_type, source_id, SUM(amount) v')->get();
         $gl = DB::table('journal_entry_lines as l')->join('journal_entries as j', 'j.id', '=', 'l.journal_entry_id')
-            ->where('j.status', 'posted')->where('l.account_code', 'like', '156%')
+            ->whereIn('j.status', \App\Models\JournalEntry::LEDGER_STATUSES)->where('l.account_code', 'like', '156%')
             ->groupBy('j.reference_type', 'j.reference_id', 'j.code')->selectRaw('j.reference_type, j.reference_id, j.code, SUM(l.debit - l.credit) v')->get();
 
         $docs = [];
@@ -172,6 +172,6 @@ class IntegrityValueReconciliation
     private function gl154()
     {
         return DB::table('journal_entry_lines as l')->join('journal_entries as j', 'j.id', '=', 'l.journal_entry_id')
-            ->where('j.status', 'posted')->where('l.account_code', 'like', '154%')->selectRaw('SUM(l.debit - l.credit) v');
+            ->whereIn('j.status', \App\Models\JournalEntry::LEDGER_STATUSES)->where('l.account_code', 'like', '154%')->selectRaw('SUM(l.debit - l.credit) v');
     }
 }

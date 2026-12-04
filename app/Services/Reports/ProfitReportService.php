@@ -143,17 +143,20 @@ class ProfitReportService
     }
 
     /**
-     * Một chiều theo normal_balance: revenue TK → Cr side; expense TK → Dr side.
-     * Chỉ lấy JE posted; bút toán đảo chuyển JE gốc sang status 'reversed'
-     * (bị loại khỏi filter này) nên không bị đếm trùng.
+     * Phát sinh thuần theo normal_balance (revenue: Có − Nợ; expense: Nợ − Có), loại bút toán kết chuyển cuối kỳ.
+     * Tính cả JE gốc đã đảo + JE đảo (JournalEntry::LEDGER_STATUSES) → cặp triệt tiêu theo ngày hạch toán.
      */
     private function periodBalances(Carbon $from, Carbon $to): array
     {
         $rows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
             ->join('account_codes as ac', 'ac.code', '=', 'jel.account_code')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from->toDateString(), $to->toDateString()])
+            ->whereNull('je.period_close_batch_id') // loại bút toán kết chuyển 911 (và bút toán đảo kết chuyển)
+            ->where(fn ($q) => $q->whereNull('je.source_type')->orWhereNotIn('je.source_type', ['period_close', 'year_open']))
+            ->whereNotExists(fn ($q) => $q->from('journal_entry_lines as k911')->whereColumn('k911.journal_entry_id', 'je.id')
+                ->where('k911.account_code', 'like', '911%')) // kết chuyển nhập tay (Nợ 511/Có 911...) cũng không phải phát sinh DT/CP
             ->select('jel.account_code', 'ac.normal_balance',
                 DB::raw('SUM(jel.debit) as dr'),
                 DB::raw('SUM(jel.credit) as cr'))
@@ -162,9 +165,10 @@ class ProfitReportService
 
         $result = [];
         foreach ($rows as $r) {
+            // Phát sinh THUẦN: điều chỉnh giảm (Nợ 511, Có 632...) và bút toán đảo được trừ đúng chiều
             $result[$r->account_code] = $r->normal_balance === 'debit'
-                ? (float) $r->dr
-                : (float) $r->cr;
+                ? (float) $r->dr - (float) $r->cr
+                : (float) $r->cr - (float) $r->dr;
         }
         return $result;
     }

@@ -63,7 +63,7 @@ class ApDetailController extends Controller
             // Lấy danh sách giao dịch
             $lines = DB::table('journal_entry_lines as jel')
                 ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-                ->where('je.status', 'posted')
+                ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
                 ->where('jel.account_code', 'like', '331%')
                 ->where('jel.partner_type', 'supplier')
                 ->where('jel.partner_id', $supplierId)
@@ -138,7 +138,7 @@ class ApDetailController extends Controller
     {
         $query = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('jel.partner_type', 'supplier')
             ->where('jel.partner_id', $supplierId);
 

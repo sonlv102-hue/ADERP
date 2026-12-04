@@ -42,7 +42,7 @@ class AccountLedgerController extends Controller
         // Số dư đầu kỳ
         $openingData = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereIn('jel.account_code', $accountCodes)
             ->where('je.entry_date', '<', $dateFrom)
             ->selectRaw('SUM(jel.debit) as dr, SUM(jel.credit) as cr')
@@ -55,7 +55,7 @@ class AccountLedgerController extends Controller
         // Các dòng phát sinh trong kỳ
         $lineRows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereIn('jel.account_code', $accountCodes)
             ->whereBetween('je.entry_date', [$dateFrom, $dateTo])
             ->orderBy('je.entry_date')

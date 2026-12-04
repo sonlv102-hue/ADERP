@@ -248,6 +248,9 @@ class AccountingService
             'description' => $l->description,
             'project_id'  => $l->project_id,
             'cost_group'  => $l->cost_group,
+            'project_cost_note' => $l->project_cost_note,
+            'partner_type' => $l->partner_type,
+            'partner_id'  => $l->partner_id,
         ])->all();
 
         // Bút toán đảo luôn posted ngay (isAuto=false) — đây là bút toán điều chỉnh, không cần duyệt lại

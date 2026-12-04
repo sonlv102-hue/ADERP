@@ -88,7 +88,10 @@ class InventoryVoucherPreviewService
         ]);
         $ctx = ['direction' => 'exit', 'customer_id' => $exit->customer_id, 'project_id' => $manual ? $exit->project_id : null];
         if ($manual) {
-            $this->accountWarning($exit->cost_account, 'TK Nợ chung', $ctx);
+            // Cùng quy tắc với StockExitManualFields (lúc lưu): TK chung 131 đủ khi mọi dòng dùng TK chung đã chọn khách hàng
+            $headerLines = array_filter($d['items'] ?? [], fn ($i) => ! empty($i['product_id']) && empty($i['counter_account_code']));
+            $headerHasCustomer = $headerLines && ! array_filter($headerLines, fn ($i) => ($i['partner_type'] ?? null) !== 'customer' || empty($i['partner_id']));
+            $this->accountWarning($exit->cost_account, 'TK Nợ chung', $ctx + ['has_customer' => $headerHasCustomer]);
         }
         if ($purpose === 'project_cost') {
             $this->warnings[] = 'Xuất dự án: giá vốn thực tế lấy theo lô FIFO của dự án trước, phần thiếu mới theo AVCO — số xem trước ước tính theo AVCO.';
@@ -100,7 +103,8 @@ class InventoryVoucherPreviewService
                 'partner_type' => $manual ? ($i['partner_type'] ?? null) : null, 'partner_id' => $manual ? ($i['partner_id'] ?? null) : null]);
             $item->setRelation('product', Product::find($i['product_id']));
             if ($item->counter_account_code) {
-                $this->accountWarning($item->counter_account_code, 'TK dòng ' . ($n + 1), $ctx);
+                $this->accountWarning($item->counter_account_code, 'TK dòng ' . ($n + 1),
+                    $ctx + ['has_customer' => $item->partner_type === 'customer' && $item->partner_id]);
             }
             return $item;
         });

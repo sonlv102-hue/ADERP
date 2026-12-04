@@ -32,7 +32,7 @@ class GeneralJournalDetailExport implements FromCollection, WithHeadings, WithMa
             ->leftJoin('account_codes as coa', 'coa.code', '=', 'jel.account_code')
             ->leftJoin('projects as prj', 'prj.id', '=', 'jel.project_id')
             ->leftJoin('users as u', 'u.id', '=', 'je.created_by')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from, $to]);
 
         if ($accountCode) {

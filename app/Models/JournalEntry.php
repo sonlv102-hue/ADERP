@@ -13,6 +13,12 @@ class JournalEntry extends Model
 {
     use LogsActivity;
 
+    /**
+     * Trạng thái được tính vào sổ/báo cáo: bút toán gốc đã đảo ('reversed') VẪN tính, cùng với bút toán đảo ('posted'),
+     * mỗi bút toán theo ngày hạch toán của chính nó → cặp gốc/đảo triệt tiêu. Chỉ loại 'draft' và 'voided'.
+     */
+    public const LEDGER_STATUSES = ['posted', 'reversed'];
+
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()

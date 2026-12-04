@@ -35,6 +35,7 @@ class ProjectSubcontractAcceptanceService
         }
 
         return DB::transaction(function () use ($subcontract, $data, $amount, $vatAmount, $total, $date, $creditAcct) {
+            ProjectSubcontract::whereKey($subcontract->id)->lockForUpdate()->first(); // 2 nghiệm thu đồng thời không cùng tính tổng cũ
             $description = "Nghiệm thu HĐ {$subcontract->contract_no}: " . ($data['description'] ?? $subcontract->contractor_name);
 
             $lines = [
@@ -94,14 +95,10 @@ class ProjectSubcontractAcceptanceService
                 ? round($total * (float) $subcontract->retention_rate / 100, 2)
                 : 0;
 
-            $acceptedWithVat = (float) $subcontract->acceptances()->where('status', 'posted')->sum('total_amount') + $total;
-            $newStatus = $acceptedWithVat >= (float) $subcontract->total_amount
-                ? SubcontractStatus::Completed->value
-                : SubcontractStatus::PartiallyAccepted->value;
-
+            // Nghiệm thu vừa tạo đã ở trạng thái 'posted' → đã nằm trong tổng, không cộng thêm lần nữa
             $subcontract->update([
                 'retention_amount' => (float) $subcontract->retention_amount + $retentionDelta,
-                'status'           => $newStatus,
+                'status'           => $this->statusAfterAcceptances($subcontract),
             ]);
 
             activity()
@@ -149,9 +146,7 @@ class ProjectSubcontractAcceptanceService
 
             $subcontract->update([
                 'retention_amount' => max(0, (float) $subcontract->retention_amount - $retentionDelta),
-                'status'           => $subcontract->acceptances()->where('status', 'posted')->exists()
-                    ? SubcontractStatus::PartiallyAccepted->value
-                    : SubcontractStatus::Active->value,
+                'status'           => $this->statusAfterAcceptances($subcontract),
             ]);
 
             activity()
@@ -160,6 +155,19 @@ class ProjectSubcontractAcceptanceService
                 ->withProperties(['acceptance_id' => $acceptance->id, 'reason' => $reason])
                 ->log('Hủy nghiệm thu hợp đồng khoán');
         });
+    }
+
+    /** Hoàn thành chỉ khi tổng nghiệm thu còn hiệu lực (gồm VAT) đạt giá trị hợp đồng; có nghiệm thu → nghiệm thu một phần. */
+    private function statusAfterAcceptances(ProjectSubcontract $subcontract): string
+    {
+        $posted = $subcontract->acceptances()->where('status', 'posted');
+        if (! (clone $posted)->exists()) {
+            return SubcontractStatus::Active->value;
+        }
+
+        return (float) $posted->sum('total_amount') + 0.5 >= (float) $subcontract->total_amount
+            ? SubcontractStatus::Completed->value
+            : SubcontractStatus::PartiallyAccepted->value;
     }
 
     /**

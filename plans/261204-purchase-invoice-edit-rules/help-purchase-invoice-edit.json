@@ -1,0 +1,178 @@
+{
+  "deployed_at": "04/12/2026",
+  "summary": "Quy định sửa, hủy và xóa hóa đơn mua theo từng trạng thái; cách điều chỉnh hóa đơn hàng hóa và TSCĐ đã hợp lệ; quan hệ giữa hóa đơn, bút toán, công nợ NCC và chi phí dở dang dự án (TK 154); ý nghĩa các thông báo chặn và hướng xử lý.",
+  "notes": [
+    "Hóa đơn chưa hợp lệ (Chờ, Đã nhận, Đang kiểm tra, Cần bổ sung) chưa có bút toán: sửa tự do, không ảnh hưởng sổ sách.",
+    "Hóa đơn đã hợp lệ (Hợp lệ, TT một phần, Đã thanh toán): sửa số tiền, TK, dự án, ngày hoặc dòng chi tiết thì hệ thống tự đảo bút toán cũ và lập bút toán mới. Sửa ghi chú, số hóa đơn, hạn thanh toán không đụng bút toán.",
+    "Bút toán cũ đã ghi sổ được đảo bằng bút toán đảo ghi ngày thực hiện thao tác; bút toán cũ còn nháp thì bị xóa. Không có bút toán nào bị sửa trực tiếp.",
+    "Chi phí dở dang dự án (TK 154) luôn đi cùng bút toán hóa đơn: sửa, hủy hoặc xóa hóa đơn thì chi phí dở dang cũ bị hủy và lập lại theo số mới (nếu còn).",
+    "Hóa đơn hàng hóa và TSCĐ đã hợp lệ: không sửa được số tiền và loại hóa đơn, vì công nợ NCC của các hóa đơn này ghi theo phiếu nhập kho hoặc ghi tăng TSCĐ, không theo hóa đơn.",
+    "Hóa đơn đã thanh toán hoặc cấn trừ ứng trước: không giảm được tổng tiền xuống dưới số đã trả cộng phần đã cấn trừ. Tăng tổng tiền thì trạng thái tự chuyển về TT một phần."
+  ],
+  "changes": [
+    {
+      "before": "Sửa số tiền hóa đơn đã hợp lệ không đổi bút toán: sổ cái và công nợ lệch với hóa đơn.",
+      "after": "Hệ thống tự đảo bút toán cũ và lập bút toán mới theo hóa đơn đã sửa; bút toán cũ đã ghi sổ thì bút toán mới cũng ghi sổ."
+    },
+    {
+      "before": "Sửa hóa đơn hàng hóa đã hợp lệ làm hóa đơn khác số với phiếu nhập kho và công nợ NCC.",
+      "after": "Chặn sửa số tiền và loại hóa đơn; điều chỉnh qua phiếu nhập kho, phiếu trả hàng hoặc TSCĐ."
+    },
+    {
+      "before": "Hóa đơn đã cấn trừ ứng trước đủ tiền, sau khi tăng tổng tiền vẫn báo Đã thanh toán.",
+      "after": "Trạng thái tính lại theo tiền đã trả cộng ứng trước đã cấn trừ (ví dụ chuyển về TT một phần)."
+    },
+    {
+      "before": "Sửa ghi chú hóa đơn dự án làm chi phí dở dang mất liên kết với dòng hóa đơn.",
+      "after": "Dòng hóa đơn giữ nguyên mã khi lưu; chi phí dở dang vẫn trỏ đúng dòng."
+    },
+    {
+      "before": "Hóa đơn dự án nhập tổng tiền (không có dòng chi tiết) ghi Nợ 154 nhưng không lập chi phí dở dang.",
+      "after": "Lập chi phí dở dang theo tổng tiền chưa thuế, cả khi duyệt lần đầu và khi sửa."
+    },
+    {
+      "before": "Hủy hoặc xóa hóa đơn dự án: bút toán đảo nhưng chi phí dở dang vẫn hiệu lực; bút toán nháp thì báo lỗi không xóa được.",
+      "after": "Chi phí dở dang bị hủy cùng bút toán; hủy/xóa hóa đơn có bút toán nháp thực hiện bình thường."
+    },
+    {
+      "before": "Bút toán đảo không chép đối tượng (khách hàng/NCC) từ bút toán gốc.",
+      "after": "Bút toán đảo giữ đối tượng, dự án như bút toán gốc → sổ chi tiết công nợ triệt tiêu đúng theo từng đối tượng."
+    }
+  ],
+  "groups": [
+    {
+      "key": "a",
+      "title": "A. Sửa hóa đơn theo trạng thái",
+      "items": [
+        {
+          "code": "HDM-1",
+          "title": "Hóa đơn chưa hợp lệ (Chờ, Đã nhận, Đang kiểm tra, Cần bổ sung)",
+          "path": "Mua hàng → Hóa đơn mua → mở hóa đơn → Sửa",
+          "steps": [
+            "Sửa mọi thông tin: số tiền, thuế, loại hóa đơn, TK, dự án, dòng chi tiết.",
+            "Lưu. Chưa có bút toán nên không phát sinh bút toán đảo."
+          ],
+          "expected": "Hóa đơn cập nhật; sổ cái và chi phí dự án không thay đổi.",
+          "note": "Bút toán và chi phí dở dang chỉ lập khi chuyển hóa đơn sang Hợp lệ (cần quyền ghi sổ hóa đơn mua).",
+          "links": [{"label": "Mở Hóa đơn mua", "route": "purchasing.purchase-invoices.index"}]
+        },
+        {
+          "code": "HDM-2",
+          "title": "Hóa đơn dịch vụ, chi phí, dự án đã hợp lệ",
+          "path": "Mua hàng → Hóa đơn mua → mở hóa đơn → Sửa",
+          "steps": [
+            "Sửa số tiền, TK, dự án, ngày hoặc dòng chi tiết rồi lưu.",
+            "Hệ thống đảo bút toán cũ (bút toán đảo ghi ngày hôm nay) và lập bút toán mới theo hóa đơn đã sửa.",
+            "Hóa đơn có dòng TK 154: chi phí dở dang cũ bị hủy, chi phí mới lập theo dòng mới.",
+            "Kiểm tra lại ở tab bút toán của hóa đơn và ở chi phí dở dang của dự án."
+          ],
+          "expected": "Sổ cái, công nợ NCC và chi phí dở dang dự án khớp với hóa đơn sau sửa; trạng thái thanh toán tính lại theo tổng tiền mới.",
+          "note": "Bút toán cũ đã ghi sổ thì người sửa cần quyền ghi sổ kế toán. Chỉ sửa ghi chú, số hóa đơn, hạn thanh toán thì không phát sinh bút toán mới.",
+          "links": [{"label": "Mở Hóa đơn mua", "route": "purchasing.purchase-invoices.index"}]
+        },
+        {
+          "code": "HDM-3",
+          "title": "Hóa đơn đã thanh toán hoặc cấn trừ ứng trước",
+          "path": "Mua hàng → Hóa đơn mua → mở hóa đơn",
+          "steps": [
+            "Tăng tổng tiền: lưu bình thường; trạng thái chuyển về TT một phần, phần còn phải trả hiện ở công nợ NCC.",
+            "Giảm tổng tiền xuống dưới số đã trả cộng ứng trước đã cấn trừ: hệ thống chặn.",
+            "Muốn giảm: thu hồi thanh toán (nút Thu hồi thanh toán) hoặc bỏ cấn trừ ứng trước trước, rồi sửa hóa đơn, sau đó ghi nhận lại thanh toán."
+          ],
+          "expected": "Không có hóa đơn nào bị trả thừa so với tổng tiền.",
+          "note": "",
+          "links": [{"label": "Mở Hóa đơn mua", "route": "purchasing.purchase-invoices.index"}]
+        }
+      ]
+    },
+    {
+      "key": "b",
+      "title": "B. Hóa đơn hàng hóa và TSCĐ đã hợp lệ",
+      "items": [
+        {
+          "code": "HDM-4",
+          "title": "Cần điều chỉnh số tiền hóa đơn hàng hóa",
+          "path": "Kho → Nhập kho / Mua hàng → Trả hàng NCC",
+          "steps": [
+            "Hệ thống không cho sửa số tiền hoặc loại hóa đơn hàng hóa đã hợp lệ. Công nợ NCC (Có 331) và giá trị kho (Nợ 156) đã ghi theo phiếu nhập kho.",
+            "Nhập sai số lượng hoặc đơn giá và phiếu nhập chưa có xuất kho sau đó: thu hồi phiếu nhập kho, sửa, xác nhận lại. Phiếu đã ghi sổ thì cần quyền ghi sổ kế toán.",
+            "Trả bớt hàng cho NCC: lập phiếu trả hàng NCC; công nợ và kho giảm theo phiếu trả.",
+            "Chênh lệch giá sau khi hàng đã xuất dùng/bán: kế toán lập bút toán điều chỉnh thủ công (Nợ/Có 331 đối ứng 156 hoặc 632 theo thực tế), ghi rõ diễn giải và chứng từ gốc.",
+            "Sửa xong phiếu nhập/trả hàng: hóa đơn chỉ cần khớp chứng từ, có thể sửa ghi chú, số hóa đơn."
+          ],
+          "expected": "Kho, công nợ NCC và hóa đơn khớp nhau; không có công nợ phát sinh hai lần.",
+          "note": "Hệ thống chưa có luồng điều chỉnh giá mua tự động sau nhập kho; dùng phiếu kho hoặc bút toán điều chỉnh như trên.",
+          "links": [
+            {"label": "Mở Nhập kho", "route": "warehouse.stock-entries.index"},
+            {"label": "Mở Trả hàng NCC", "route": "purchasing.purchase-returns.index"}
+          ]
+        },
+        {
+          "code": "HDM-5",
+          "title": "Cần điều chỉnh hóa đơn TSCĐ",
+          "path": "Kế toán → Tài sản cố định",
+          "steps": [
+            "Công nợ NCC của hóa đơn TSCĐ ghi theo bút toán ghi tăng TSCĐ, không theo hóa đơn.",
+            "Điều chỉnh nguyên giá hoặc công nợ trên hồ sơ TSCĐ (hoặc bút toán điều chỉnh do kế toán lập), không sửa số tiền trên hóa đơn."
+          ],
+          "expected": "Nguyên giá TSCĐ, khấu hao và công nợ NCC khớp nhau.",
+          "note": "",
+          "links": [{"label": "Mở Tài sản cố định", "route": "accounting.fixed-assets.index"}]
+        }
+      ]
+    },
+    {
+      "key": "c",
+      "title": "C. Hủy, xóa, đảo bút toán và kỳ kế toán",
+      "items": [
+        {
+          "code": "HDM-6",
+          "title": "Hủy hoặc xóa hóa đơn đã hợp lệ",
+          "path": "Mua hàng → Hóa đơn mua → mở hóa đơn → Chuyển trạng thái Hủy / Xóa",
+          "steps": [
+            "Hóa đơn còn thanh toán: thu hồi toàn bộ thanh toán trước.",
+            "Hủy (cần quyền hủy hóa đơn mua) hoặc xóa: bút toán hóa đơn đã ghi sổ được đảo, bút toán nháp bị xóa; chi phí dở dang dự án của hóa đơn bị hủy cùng lúc.",
+            "Hóa đơn hàng hóa: hủy hóa đơn không đảo phiếu nhập kho. Muốn bỏ công nợ phải thu hồi/hủy phiếu nhập kho hoặc lập phiếu trả hàng."
+          ],
+          "expected": "TK 154 và chi phí dở dang dự án cùng giảm; sổ chi tiết công nợ NCC triệt tiêu theo đúng NCC.",
+          "note": "",
+          "links": [{"label": "Mở Hóa đơn mua", "route": "purchasing.purchase-invoices.index"}]
+        },
+        {
+          "code": "HDM-7",
+          "title": "Bút toán đảo và kỳ kế toán",
+          "path": "Kế toán → Bút toán",
+          "steps": [
+            "Bút toán đảo ghi ngày thực hiện thao tác, giữ nguyên TK, đối tượng, dự án của bút toán gốc với Nợ/Có đổi chiều.",
+            "Báo cáo và sổ cái tính cả bút toán gốc (đã đảo) và bút toán đảo, mỗi bút toán theo ngày của chính nó: kỳ gốc vẫn giữ số cũ, kỳ đảo ghi giảm.",
+            "Ngày hóa đơn hoặc ngày đảo rơi vào kỳ đã khóa: hệ thống không lập được bút toán và không lưu thay đổi. Mở kỳ (người có quyền) hoặc chọn ngày trong kỳ mở."
+          ],
+          "expected": "Không có bút toán nào bị sửa hoặc xóa âm thầm; mọi điều chỉnh đều có dấu vết.",
+          "note": "Muốn điều chỉnh vào kỳ gốc thay vì kỳ hiện tại: trao đổi với kế toán trưởng trước khi thao tác.",
+          "links": [{"label": "Mở Bút toán", "route": "accounting.journal-entries.index"}]
+        }
+      ]
+    },
+    {
+      "key": "d",
+      "title": "D. Thông báo chặn và cách xử lý",
+      "items": [
+        {
+          "code": "HDM-8",
+          "title": "Các thông báo thường gặp",
+          "path": "Thông báo đỏ phía trên màn hình sau khi bấm Lưu / Chuyển trạng thái",
+          "steps": [
+            "\"Hóa đơn hàng hóa/TSCĐ đã hợp lệ … không sửa được số tiền hoặc loại hóa đơn\": điều chỉnh qua phiếu nhập kho, trả hàng hoặc TSCĐ (mục B).",
+            "\"Tổng tiền mới nhỏ hơn số đã thanh toán/cấn trừ ứng trước\": thu hồi thanh toán hoặc bỏ cấn trừ trước (HDM-3).",
+            "\"Hóa đơn đã có bút toán ghi sổ — cần quyền ghi sổ kế toán\": nhờ người có quyền ghi sổ thực hiện, hoặc đề nghị quản trị cấp quyền.",
+            "\"Không tạo được bút toán mới cho hóa đơn (kiểm tra kỳ kế toán / TK)\": kỳ đã khóa hoặc TK không phải TK chi tiết đang dùng; thay đổi chưa được lưu.",
+            "\"Bạn không có quyền chuyển hóa đơn sang trạng thái này\": Hợp lệ cần quyền ghi sổ hóa đơn mua, Hủy cần quyền hủy hóa đơn mua."
+          ],
+          "expected": "Khi bị chặn, dữ liệu hóa đơn, bút toán và chi phí dự án giữ nguyên như trước khi bấm Lưu.",
+          "note": "",
+          "links": []
+        }
+      ]
+    }
+  ]
+}

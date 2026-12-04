@@ -101,8 +101,9 @@ class ProjectWipService
      * Tạo WIP entry từ dòng của PurchaseInvoice (ví dụ: chi phí hạch toán trực tiếp TK154).
      * Skip nếu đã có WIP entry (bất kỳ status) cho cùng source_id + source_item_id —
      * tránh tạo lại khi repair/backfill sau khi user đã hủy thủ công.
+     * $afterEdit = true (đồng bộ lại sau sửa hóa đơn, WIP cũ vừa bị hủy theo bút toán cũ): chỉ skip khi còn WIP hiệu lực.
      */
-    public function createFromPurchaseInvoiceItem(\App\Models\PurchaseInvoice $invoice, \App\Models\PurchaseInvoiceItem $item, int $journalEntryId): void
+    public function createFromPurchaseInvoiceItem(\App\Models\PurchaseInvoice $invoice, \App\Models\PurchaseInvoiceItem $item, int $journalEntryId, bool $afterEdit = false): void
     {
         $projectId = $item->project_id ?? $invoice->project_id;
         if (!$projectId) return;
@@ -113,6 +114,7 @@ class ProjectWipService
         $exists = ProjectWipEntry::where('source_type', \App\Models\PurchaseInvoice::class)
             ->where('source_id', $invoice->id)
             ->where('source_item_id', $item->id)
+            ->when($afterEdit, fn ($q) => $q->where(fn ($w) => $w->where('status', 'active')->orWhereNull('status')))
             ->exists();
         if ($exists) return;
 
@@ -125,6 +127,35 @@ class ProjectWipService
             'amount'           => $amount,
             'vat_amount'       => $item->tax_amount ?? 0,
             'description'      => $item->description ?: "Hóa đơn mua {$invoice->code}",
+            'entry_date'       => $invoice->invoice_date ?? now(),
+            'journal_entry_id' => $journalEntryId,
+            'created_by'       => auth()->id(),
+        ]);
+    }
+
+    /**
+     * WIP cho hóa đơn mua nhập TỔNG TIỀN (không có dòng chi tiết) ghi Nợ 154 có dự án — source_item_id = null.
+     * Chống trùng giống createFromPurchaseInvoiceItem (sau sửa: chỉ skip khi còn WIP hiệu lực).
+     */
+    public function createFromPurchaseInvoiceHeader(\App\Models\PurchaseInvoice $invoice, int $amount, int $vatAmount, int $journalEntryId, bool $afterEdit = false): void
+    {
+        if (! $invoice->project_id || $amount <= 0) return;
+
+        $exists = ProjectWipEntry::where('source_type', \App\Models\PurchaseInvoice::class)
+            ->where('source_id', $invoice->id)->whereNull('source_item_id')
+            ->when($afterEdit, fn ($q) => $q->where(fn ($w) => $w->where('status', 'active')->orWhereNull('status')))
+            ->exists();
+        if ($exists) return;
+
+        ProjectWipEntry::create([
+            'project_id'       => $invoice->project_id,
+            'source_type'      => \App\Models\PurchaseInvoice::class,
+            'source_id'        => $invoice->id,
+            'source_item_id'   => null,
+            'cost_type'        => 'overhead',
+            'amount'           => $amount,
+            'vat_amount'       => $vatAmount,
+            'description'      => "Hóa đơn mua {$invoice->code}",
             'entry_date'       => $invoice->invoice_date ?? now(),
             'journal_entry_id' => $journalEntryId,
             'created_by'       => auth()->id(),
@@ -453,23 +484,44 @@ class ProjectWipService
      */
     public function recognizeCost(Project $project, ?string $notes = null): void
     {
-        $total = (int) ProjectWipEntry::where('project_id', $project->id)->sum('amount');
-        if ($total <= 0) {
-            throw new \RuntimeException('Dự án chưa có chi phí dở dang nào để kết chuyển.');
-        }
+        DB::transaction(function () use ($project, $notes) {
+            // Khóa dự án: 2 lần bấm đồng thời không cùng đọc "còn lại" rồi cùng ghi
+            Project::whereKey($project->id)->lockForUpdate()->first();
 
-        DB::transaction(function () use ($project, $total, $notes) {
+            $remaining = $this->unrecognizedWip($project);
+            if ($remaining <= 0) {
+                throw new \RuntimeException('Dự án không còn chi phí dở dang (đang hiệu lực) chưa kết chuyển.');
+            }
+
             $this->accounting->post(
                 "Kết chuyển giá thành dự án {$project->code}",
                 Carbon::today(),
                 [
-                    ['account' => AccountingSettings::get('default_cogs_account', '632'), 'debit' => $total, 'credit' => 0,
+                    ['account' => AccountingSettings::get('default_cogs_account', '632'), 'debit' => $remaining, 'credit' => 0,
                      'description' => "Giá vốn công trình {$project->name}", 'project_id' => $project->id],
-                    ['account' => AccountingSettings::get('project_wip_account', '154'), 'debit' => 0, 'credit' => $total,
+                    ['account' => AccountingSettings::get('project_wip_account', '154'), 'debit' => 0, 'credit' => $remaining,
                      'description' => "Kết chuyển CP dở dang {$project->name}", 'project_id' => $project->id],
                 ],
                 'project', $project->id, true, $notes
             );
         });
+    }
+
+    /**
+     * Chi phí dở dang chưa kết chuyển = WIP đang hiệu lực (bỏ dòng đã hủy/đảo) − phần đã kết chuyển ở các lần trước
+     * (Có 154 thuần của bút toán kết chuyển dự án nháp/đã ghi sổ; bút toán đã đảo + bút toán đảo triệt tiêu nhau; đã hủy/void → không tính).
+     */
+    public function unrecognizedWip(Project $project): int
+    {
+        $active = (int) ProjectWipEntry::where('project_id', $project->id)
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))->sum('amount');
+        $recognized = (int) DB::table('journal_entry_lines as l')
+            ->join('journal_entries as je', 'je.id', '=', 'l.journal_entry_id')
+            ->where('je.reference_type', 'project')->where('je.reference_id', $project->id)
+            ->whereIn('je.status', ['draft', ...\App\Models\JournalEntry::LEDGER_STATUSES]) // nháp chờ duyệt cũng đã "giữ chỗ"
+            ->where('l.account_code', AccountingSettings::get('project_wip_account', '154'))
+            ->selectRaw('COALESCE(SUM(l.credit) - SUM(l.debit), 0) as v')->value('v');
+
+        return $active - $recognized;
     }
 }

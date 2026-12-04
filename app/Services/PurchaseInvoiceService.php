@@ -54,7 +54,7 @@ class PurchaseInvoiceService
 
         // Khi hủy hóa đơn: đảo JE nếu đã post (trường hợp dịch vụ)
         if ($newStatus === PurchaseInvoiceStatus::Cancelled) {
-            $this->accounting->reverseOrDelete('purchase_invoice', $invoice->id, "Hủy hóa đơn {$invoice->code}");
+            $this->reverseJournalAndWip($invoice, "Hủy hóa đơn {$invoice->code}");
         }
     }
 
@@ -189,17 +189,89 @@ class PurchaseInvoiceService
         return $activePayments->count();
     }
 
+    /** Đang đồng bộ lại sau sửa hóa đơn → WIP vừa hủy theo bút toán cũ được tạo lại cho dòng hiện tại. */
+    private bool $resyncingAfterEdit = false;
+
+    /**
+     * Sau khi sửa số tiền/TK/dự án của hóa đơn ĐÃ hợp lệ: bút toán phải theo hóa đơn mới.
+     * Bút toán cũ: nháp → xóa/hủy; đã ghi sổ → đảo (cần quyền ghi sổ). WIP 154 cũ của hóa đơn → hủy, dựng lại theo dòng mới.
+     * Bút toán mới giữ trạng thái như bút toán cũ (cũ đã ghi sổ → ghi sổ luôn). Gọi TRONG transaction của controller.
+     */
+    public function resyncJournalAfterEdit(PurchaseInvoice $invoice, ?PurchaseInvoice $before = null): void
+    {
+        if (! in_array($invoice->status, [PurchaseInvoiceStatus::Valid, PurchaseInvoiceStatus::PartialPaid, PurchaseInvoiceStatus::Paid], true)) {
+            return; // chưa hợp lệ → chưa có bút toán hóa đơn
+        }
+        $backed = fn (?PurchaseInvoiceType $t) => $t && ($t->isInventoryBacked() || $t->isFixedAssetBacked());
+        $oldType = $before ? $before->invoice_type : $invoice->invoice_type;
+        if ($backed($oldType) || $backed($invoice->invoice_type)) {
+            // Hàng hóa/TSCĐ: công nợ NCC ghi theo phiếu nhập kho / ghi tăng TSCĐ, không theo hóa đơn → không tự đồng bộ được
+            $money = fn (PurchaseInvoice $i) => [(int) round((float) $i->subtotal), (int) round((float) $i->tax_amount), (int) round((float) $i->total)];
+            if ($oldType !== $invoice->invoice_type || ($before && $money($before) !== $money($invoice))) {
+                throw new \RuntimeException('Hóa đơn hàng hóa/TSCĐ đã hợp lệ: công nợ NCC ghi theo phiếu nhập kho/ghi tăng TSCĐ — không sửa được số tiền hoặc loại hóa đơn. Điều chỉnh qua phiếu nhập kho, trả hàng hoặc TSCĐ.');
+            }
+            return; // không có bút toán hóa đơn để đồng bộ
+        }
+        if ($invoice->amountPaid() + (float) $invoice->advance_allocated_amount > (float) $invoice->total + 0.5) {
+            throw new \RuntimeException('Tổng tiền mới nhỏ hơn số đã thanh toán/cấn trừ ứng trước — thu hồi thanh toán hoặc bỏ cấn trừ trước khi giảm giá trị hóa đơn.');
+        }
+
+        $old = \App\Models\JournalEntry::where('reference_type', 'purchase_invoice')->where('reference_id', $invoice->id)
+            ->whereIn('status', ['posted', 'draft'])->whereRaw("description NOT LIKE 'Đảo:%'")->lockForUpdate()->first();
+        $wasPosted = $old?->status === 'posted';
+        if ($wasPosted && ! \App\Services\Inventory\VoucherJournalPostingService::canPost(auth()->user())) {
+            throw new \RuntimeException('Hóa đơn đã có bút toán ghi sổ — cần quyền ghi sổ kế toán để sửa giá trị/TK.');
+        }
+
+        $this->reverseJournalAndWip($invoice, "Sửa hóa đơn {$invoice->code}");
+
+        $invoice->unsetRelation('items');
+        $this->resyncingAfterEdit = true;
+        try {
+            $this->postInvoiceEntryIfNeeded($invoice);
+        } finally {
+            $this->resyncingAfterEdit = false;
+        }
+
+        $new = \App\Models\JournalEntry::where('reference_type', 'purchase_invoice')->where('reference_id', $invoice->id)
+            ->whereIn('status', ['posted', 'draft'])->whereRaw("description NOT LIKE 'Đảo:%'")->latest('id')->first();
+        if ($old && ! $new && ((float) $invoice->subtotal > 0 || (float) $invoice->tax_amount > 0)
+            && ! ($invoice->invoice_type?->isInventoryBacked() || $invoice->invoice_type?->isFixedAssetBacked())) {
+            // tryPost nuốt lỗi (kỳ khóa, TK không hợp lệ...) → không để hóa đơn mất bút toán
+            throw new \RuntimeException('Không tạo được bút toán mới cho hóa đơn (kiểm tra kỳ kế toán / TK). Chưa lưu thay đổi.');
+        }
+        if ($wasPosted && $new?->status === 'draft') {
+            $this->accounting->markPosted($new);
+        }
+
+        // Trạng thái thanh toán theo tổng tiền mới (tiền đã trả + ứng trước đã cấn trừ)
+        $this->recalculatePaid($invoice);
+    }
+
     /**
      * Đảo JE liên quan (nếu có) trước khi xóa hóa đơn — dùng trong controller destroy().
      * An toàn gọi khi không có JE (reverseOrDelete là no-op).
      */
     public function cleanupJeForDelete(PurchaseInvoice $invoice): void
     {
-        $this->accounting->reverseOrDelete(
-            'purchase_invoice',
-            $invoice->id,
-            "Xóa hóa đơn {$invoice->code}"
-        );
+        $this->reverseJournalAndWip($invoice, "Xóa hóa đơn {$invoice->code}");
+    }
+
+    /**
+     * Hủy WIP hiệu lực của hóa đơn rồi đảo/xóa bút toán hóa đơn (sửa/hủy/xóa) — 154 và WIP luôn đi cùng nhau.
+     * WIP hủy TRƯỚC: bút toán nháp bị xóa cứng → bỏ FK journal_entry_id của WIP trỏ vào nó.
+     */
+    private function reverseJournalAndWip(PurchaseInvoice $invoice, string $reason): void
+    {
+        \App\Models\ProjectWipEntry::where('source_type', PurchaseInvoice::class)->where('source_id', $invoice->id)
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
+            ->update(['status' => 'cancelled', 'cancel_reason' => $reason, 'cancelled_by' => auth()->id(), 'cancelled_at' => now()]);
+        $draftIds = \App\Models\JournalEntry::where('reference_type', 'purchase_invoice')->where('reference_id', $invoice->id)
+            ->where('status', 'draft')->pluck('id');
+        if ($draftIds->isNotEmpty()) {
+            \App\Models\ProjectWipEntry::whereIn('journal_entry_id', $draftIds)->update(['journal_entry_id' => null]);
+        }
+        $this->accounting->reverseOrDelete('purchase_invoice', $invoice->id, $reason);
     }
 
     // ─── Private helpers ────────────────────────────────────────────────────
@@ -277,7 +349,7 @@ class PurchaseInvoiceService
                 'partner_id'   => $invoice->supplier_id,
             ];
 
-            $this->accounting->tryPost(
+            $je = $this->accounting->tryPost(
                 "{$type->label()} {$invoice->code}",
                 Carbon::parse($invoice->invoice_date ?? now()),
                 $lines,
@@ -285,6 +357,11 @@ class PurchaseInvoiceService
                 $invoice->id,
                 'ap'
             );
+
+            // Nhập tổng tiền Nợ 154 có dự án → WIP như nhánh theo dòng (154 không có WIP = lệch chi phí dự án)
+            if ($je && $subtotal > 0 && str_starts_with((string) $debitAccount, '154') && $invoice->project_id) {
+                $this->wipService->createFromPurchaseInvoiceHeader($invoice, (int) round($subtotal), (int) round($tax), $je->id, $this->resyncingAfterEdit);
+            }
 
             return;
         }
@@ -437,7 +514,7 @@ class PurchaseInvoiceService
 
                 // Create or sync WIP entry for this invoice item
                 try {
-                    $this->wipService->createFromPurchaseInvoiceItem($invoice, $item, $je->id);
+                    $this->wipService->createFromPurchaseInvoiceItem($invoice, $item, $je->id, $this->resyncingAfterEdit);
                 } catch (\Throwable $e) {
                     // don't break posting flow; log and continue
                     Log::warning("Failed to create WIP entry for PI item {$item->id}: {$e->getMessage()}");

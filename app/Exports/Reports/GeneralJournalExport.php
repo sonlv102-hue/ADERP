@@ -29,7 +29,7 @@ class GeneralJournalExport implements FromCollection, WithHeadings, WithMapping,
         $to   = $this->filters['date_to']   ?? "{$year}-12-31";
 
         $journalEntries = DB::table('journal_entries as je')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from, $to])
             ->orderBy('je.entry_date')
             ->orderBy('je.id')

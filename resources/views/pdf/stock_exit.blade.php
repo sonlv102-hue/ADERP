@@ -142,7 +142,7 @@ $grandTotal = $stockExit->items->sum(fn($i) => $i->bookedAmount()); // = giá tr
     </thead>
     <tbody>
       @foreach($stockExit->items->values() as $i => $item)
-      @php $partnerLabel = \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id); @endphp
+      @php $partnerLabel = $lineAccounts[$i]['partner'] ?? \App\Services\Inventory\LinePartnerRules::label($item->partner_type, $item->partner_id); @endphp
       <tr>
         <td>{{ $i + 1 }}</td>
         <td class="code">{{ $item->product->code }}</td>

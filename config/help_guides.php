@@ -31,4 +31,13 @@ return [
         'acceptance' => false,
         'files' => [],
     ],
+    // Bản nguồn: plans/261204-purchase-invoice-edit-rules/help-purchase-invoice-edit.json (không chứa số liệu production)
+    'purchase-invoice-edit' => [
+        'title' => 'Sửa, hủy hóa đơn mua và điều chỉnh chứng từ đã ghi sổ',
+        'module' => 'Mua hàng và kế toán',
+        'content' => 'help/guides/purchase-invoice-edit.json',
+        'permission' => 'help.view',
+        'acceptance' => false,
+        'files' => [],
+    ],
 ];

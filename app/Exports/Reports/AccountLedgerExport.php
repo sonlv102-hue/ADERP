@@ -43,7 +43,7 @@ class AccountLedgerExport implements FromCollection, WithHeadings, WithMapping, 
         // Số dư đầu kỳ
         $openingData = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereIn('jel.account_code', $accountCodes)
             ->where('je.entry_date', '<', $from)
             ->selectRaw('SUM(jel.debit) as dr, SUM(jel.credit) as cr')
@@ -56,7 +56,7 @@ class AccountLedgerExport implements FromCollection, WithHeadings, WithMapping, 
         // Phát sinh trong kỳ — thêm je.id để tra TK đối ứng
         $lineRows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereIn('jel.account_code', $accountCodes)
             ->whereBetween('je.entry_date', [$from, $to])
             ->orderBy('je.entry_date')

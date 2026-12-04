@@ -29,7 +29,7 @@ class ArDetailExport implements FromCollection, WithHeadings, WithMapping, WithS
 
         $openingData = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('jel.account_code', 'like', '131%')
             ->where('jel.partner_type', 'customer')
             ->where('jel.partner_id', $customerId)
@@ -41,7 +41,7 @@ class ArDetailExport implements FromCollection, WithHeadings, WithMapping, WithS
 
         $lines = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('jel.account_code', 'like', '131%')
             ->where('jel.partner_type', 'customer')
             ->where('jel.partner_id', $customerId)

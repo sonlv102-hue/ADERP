@@ -188,10 +188,13 @@ class IncomeStatementService
 
         return DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from->toDateString(), $to->toDateString()])
             ->whereRaw("({$like})")
-            ->where($direction === 'credit' ? 'jel.credit' : 'jel.debit', '>', 0)
+            ->whereNull('je.period_close_batch_id')
+            ->where(fn ($q) => $q->whereNull('je.source_type')->orWhereNotIn('je.source_type', ['period_close', 'year_open']))
+            ->whereNotExists(fn ($q) => $q->from('journal_entry_lines as k911')->whereColumn('k911.journal_entry_id', 'je.id')
+                ->where('k911.account_code', 'like', '911%')) // kết chuyển nhập tay (Nợ 511/Có 911...) cũng không phải phát sinh DT/CP
             ->select(
                 'je.entry_date as date',
                 'je.code as je_code',
@@ -216,7 +219,7 @@ class IncomeStatementService
                 'account_code'   => $r->account_code,
                 'debit'          => (float) $r->debit,
                 'credit'         => (float) $r->credit,
-                'amount'         => $direction === 'credit' ? (float) $r->credit : (float) $r->debit,
+                'amount'         => $direction === 'credit' ? (float) $r->credit - (float) $r->debit : (float) $r->debit - (float) $r->credit,
             ]);
     }
 
@@ -280,7 +283,7 @@ class IncomeStatementService
 
         $has911 = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from->toDateString(), $to->toDateString()])
             ->where('jel.account_code', '911')
             ->exists();
@@ -294,16 +297,20 @@ class IncomeStatementService
     // ─── Private ──────────────────────────────────────────────────────────────
 
     /**
-     * Một chiều theo normal_balance: revenue TK → Cr side; expense TK → Dr side.
-     * Miễn nhiễm với kết chuyển 911 vì kết chuyển tác động vào chiều ngược lại.
+     * Phát sinh thuần theo normal_balance (revenue: Có − Nợ; expense: Nợ − Có), loại bút toán kết chuyển cuối kỳ
+     * (period_close_batch_id) — điều chỉnh giảm doanh thu/chi phí và bút toán đảo được trừ, không bị bỏ qua.
      */
     private function periodBalances(Carbon $from, Carbon $to): array
     {
         $rows = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
             ->join('account_codes as ac', 'ac.code', '=', 'jel.account_code')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from->toDateString(), $to->toDateString()])
+            ->whereNull('je.period_close_batch_id') // loại bút toán kết chuyển 911 (và bút toán đảo kết chuyển)
+            ->where(fn ($q) => $q->whereNull('je.source_type')->orWhereNotIn('je.source_type', ['period_close', 'year_open']))
+            ->whereNotExists(fn ($q) => $q->from('journal_entry_lines as k911')->whereColumn('k911.journal_entry_id', 'je.id')
+                ->where('k911.account_code', 'like', '911%')) // kết chuyển nhập tay (Nợ 511/Có 911...) cũng không phải phát sinh DT/CP
             ->select('jel.account_code', 'ac.normal_balance',
                 DB::raw('SUM(jel.debit) as dr'),
                 DB::raw('SUM(jel.credit) as cr'))
@@ -312,9 +319,10 @@ class IncomeStatementService
 
         $result = [];
         foreach ($rows as $r) {
+            // Phát sinh THUẦN: điều chỉnh giảm (Nợ 511, Có 632...) và bút toán đảo được trừ đúng chiều
             $result[$r->account_code] = $r->normal_balance === 'debit'
-                ? (float) $r->dr
-                : (float) $r->cr;
+                ? (float) $r->dr - (float) $r->cr
+                : (float) $r->cr - (float) $r->dr;
         }
         return $result;
     }
@@ -339,7 +347,7 @@ class IncomeStatementService
         $jeIds = DB::table('journal_entry_lines as a')
             ->join('journal_entries as je', 'je.id', '=', 'a.journal_entry_id')
             ->join('journal_entry_lines as b', 'b.journal_entry_id', '=', 'a.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from->toDateString(), $to->toDateString()])
             ->where('a.account_code', 'LIKE', '635%')
             ->where('a.debit', '>', 0)

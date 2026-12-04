@@ -275,7 +275,8 @@ class PurchaseInvoiceController extends Controller
                     'void_reason' => $p->void_reason,
                     'voided_at'   => $p->voided_at?->format('d/m/Y H:i'),
                 ]),
-                'transitions'         => $this->allowedTransitions($purchaseInvoice->status),
+                'transitions'         => array_values(array_filter($this->allowedTransitions($purchaseInvoice->status),
+                    fn ($t) => $this->canTransitionTo(auth()->user(), PurchaseInvoiceStatus::from($t['value'])))),
                 'is_goods_purchase'   => $isGoodsPurchase,
                 // Giữ is_service_purchase cho backwards-compat (= !isGoods khi có PO)
                 'is_service_purchase' => !$isGoodsPurchase && $purchaseInvoice->purchase_order_id !== null,
@@ -412,10 +413,20 @@ class PurchaseInvoiceController extends Controller
 
         $this->validateItemProjectLinks($data['items'] ?? []);
 
-        DB::transaction(function () use ($purchaseInvoice, $data) {
-            $purchaseInvoice->update(Arr::except($data, ['items']));
-            $this->syncItems($purchaseInvoice, $data['items'] ?? []);
-        });
+        try {
+            DB::transaction(function () use ($purchaseInvoice, $data) {
+                $before = $this->journalFingerprint($purchaseInvoice);
+                $original = clone $purchaseInvoice;
+                $purchaseInvoice->update(Arr::except($data, ['items']));
+                $this->syncItems($purchaseInvoice, $data['items'] ?? []);
+                // Số tiền/TK/dự án/ngày đổi trên hóa đơn đã hợp lệ → bút toán phải đổi theo (không để sổ cái lệch hóa đơn)
+                if ($before !== $this->journalFingerprint($purchaseInvoice->fresh())) {
+                    $this->service->resyncJournalAfterEdit($purchaseInvoice->fresh(), $original);
+                }
+            });
+        } catch (\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         return redirect()->route('purchasing.purchase-invoices.show', $purchaseInvoice)
             ->with('success', 'Đã cập nhật hóa đơn.');
@@ -495,8 +506,15 @@ class PurchaseInvoiceController extends Controller
             'status' => ['required', 'string'],
         ]);
 
+        $target = PurchaseInvoiceStatus::tryFrom($data['status']);
+        if ($target === null) {
+            return back()->with('error', 'Trạng thái không hợp lệ.');
+        }
+        // Quyền xem mua hàng KHÔNG đủ để đổi trạng thái: Hợp lệ = ghi sổ, Hủy = hủy, bước kiểm tra = sửa/ghi sổ
+        abort_unless($this->canTransitionTo($request->user(), $target), 403, 'Bạn không có quyền chuyển hóa đơn sang trạng thái này.');
+
         try {
-            $newStatus = PurchaseInvoiceStatus::from($data['status']);
+            $newStatus = $target;
             $this->service->transition($purchaseInvoice, $newStatus);
         } catch (\ValueError $e) {
             return back()->with('error', 'Trạng thái không hợp lệ.');
@@ -523,14 +541,25 @@ class PurchaseInvoiceController extends Controller
     }
 
     /**
-     * Đồng bộ items: xóa cũ, tạo mới.
+     * Các trường quyết định bút toán hóa đơn mua (header + dòng).
      */
+    private function journalFingerprint(PurchaseInvoice $invoice): string
+    {
+        $items = $invoice->items()->orderBy('sort_order')->get(['account_code', 'credit_account_code', 'project_id', 'amount', 'tax_amount'])
+            ->map(fn ($i) => [$i->account_code, $i->credit_account_code, $i->project_id, (int) round((float) $i->amount), (int) round((float) $i->tax_amount)])->all();
+
+        return json_encode([(int) round((float) $invoice->subtotal), (int) round((float) $invoice->tax_amount), (int) round((float) $invoice->total),
+            $invoice->expense_account_code, $invoice->invoice_type?->value, $invoice->project_id,
+            $invoice->invoice_date?->format('Y-m-d'), $items]);
+    }
+
+    /** Cập nhật dòng theo vị trí, giữ ID dòng cũ — WIP (source_item_id) và vật tư dự án liên kết không bị trỏ vào dòng đã xóa. */
     private function syncItems(PurchaseInvoice $invoice, array $items): void
     {
-        $invoice->items()->delete();
+        $existing = $invoice->items()->orderBy('sort_order')->orderBy('id')->get()->values();
 
-        foreach ($items as $index => $item) {
-            $invoice->items()->create([
+        foreach (array_values($items) as $index => $item) {
+            $attrs = [
                 'description'         => $item['description'] ?? null,
                 'account_code'        => $item['account_code'],
                 'credit_account_code' => $item['credit_account_code'] ?? null,
@@ -539,8 +568,11 @@ class PurchaseInvoiceController extends Controller
                 'vat_rate'            => $item['vat_rate'] ?? 0,
                 'tax_amount'          => $item['tax_amount'] ?? 0,
                 'sort_order'          => $index,
-            ]);
+            ];
+            isset($existing[$index]) ? $existing[$index]->update($attrs) : $invoice->items()->create($attrs);
         }
+
+        $invoice->items()->whereKey($existing->slice(count($items))->pluck('id'))->delete();
     }
 
     private function projectList(): array
@@ -600,6 +632,19 @@ class PurchaseInvoiceController extends Controller
         if ($lineTypes->count() !== 1) return null; // mixed → let user choose
 
         return PurchaseInvoiceType::fromLineType($lineTypes->first())?->value;
+    }
+
+    private function canTransitionTo(?\App\Models\User $user, PurchaseInvoiceStatus $target): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return match ($target) {
+            PurchaseInvoiceStatus::Valid     => $user->can('purchases.invoices.post'),
+            PurchaseInvoiceStatus::Cancelled => $user->can('purchases.invoices.cancel'),
+            default                          => $user->can('purchases.invoices.update') || $user->can('purchases.invoices.post'),
+        };
     }
 
     private function allowedTransitions(PurchaseInvoiceStatus $status): array

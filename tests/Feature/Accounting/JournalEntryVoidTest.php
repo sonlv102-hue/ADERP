@@ -201,11 +201,9 @@ class JournalEntryVoidTest extends TestCase
             $this->accounting->reverse($original, 'Đảo thử');
             $original->refresh();
 
-            // Sau khi đảo: original = 'reversed' (bị exclude khỏi balance).
-            // Chỉ còn reversal entry (posted) với Cr 1111 = 1M.
-            // TK 1111 normal_balance=debit: balance = dr - cr = 0 - 1M = -1M
+            // Sau khi đảo: gốc ('reversed') + bút toán đảo ('posted') đều tính vào sổ → triệt tiêu, số dư 1111 = 0
             $balanceBefore = $this->balanceSvc->getAllBalancesAsOf('2026-06-30');
-            $this->assertEquals(-1_000_000, $balanceBefore['1111'] ?? 0);
+            $this->assertEquals(0, $balanceBefore['1111'] ?? 0);
 
             $this->post(route('accounting.journal-entries.void', $original));
 

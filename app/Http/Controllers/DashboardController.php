@@ -279,7 +279,7 @@ class DashboardController extends Controller
         $fetch = function (string $from, string $to): array {
             $rows = DB::table('journal_entry_lines as jl')
                 ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
-                ->where('je.status', 'posted')
+                ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
                 ->where('je.exclude_from_period_movement', false)
                 ->whereBetween('je.entry_date', [$from, $to])
                 ->whereRaw("(jl.account_code LIKE '511%' OR jl.account_code LIKE '632%')")

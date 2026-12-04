@@ -103,7 +103,7 @@ class TrialBalanceExport implements FromCollection, WithHeadings, WithMapping, W
         // Cùng logic với TrialBalanceController: tách số dư đầu kỳ khỏi phát sinh kỳ
         $opening = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where(function ($q) use ($from) {
                 $q->where(function ($q2) use ($from) {
                     $q2->where('je.entry_date', '<', $from)
@@ -118,7 +118,7 @@ class TrialBalanceExport implements FromCollection, WithHeadings, WithMapping, W
 
         $period = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from, $to])
             ->where('je.exclude_from_period_movement', false)
             ->select('jel.account_code',

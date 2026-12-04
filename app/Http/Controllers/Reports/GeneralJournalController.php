@@ -46,7 +46,7 @@ class GeneralJournalController extends Controller
     {
         // Lấy tất cả bút toán đã hạch toán trong kỳ
         $journalEntries = DB::table('journal_entries as je')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->whereBetween('je.entry_date', [$from, $to])
             ->orderBy('je.entry_date')
             ->orderBy('je.id')

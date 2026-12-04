@@ -30,7 +30,7 @@ class ApDetailExport implements FromCollection, WithHeadings, WithMapping, WithS
         // Tính số dư đầu kỳ
         $op331Data = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('jel.partner_type', 'supplier')
             ->where('jel.partner_id', $supplierId)
             ->where('je.entry_date', '<', $from)
@@ -41,7 +41,7 @@ class ApDetailExport implements FromCollection, WithHeadings, WithMapping, WithS
 
         $op331utData = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('jel.partner_type', 'supplier')
             ->where('jel.partner_id', $supplierId)
             ->where('je.entry_date', '<', $from)
@@ -55,7 +55,7 @@ class ApDetailExport implements FromCollection, WithHeadings, WithMapping, WithS
 
         $lines = DB::table('journal_entry_lines as jel')
             ->join('journal_entries as je', 'je.id', '=', 'jel.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('jel.account_code', 'like', '331%')
             ->where('jel.partner_type', 'supplier')
             ->where('jel.partner_id', $supplierId)

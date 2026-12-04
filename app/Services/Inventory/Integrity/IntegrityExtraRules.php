@@ -175,7 +175,7 @@ class IntegrityExtraRules
     private function glTotal(): array
     {
         $gl = (float) DB::table('journal_entry_lines as l')->join('journal_entries as j', 'j.id', '=', 'l.journal_entry_id')
-            ->where('j.status', 'posted')->where('l.account_code', 'like', '156%')->sum(DB::raw('l.debit - l.credit'));
+            ->whereIn('j.status', \App\Models\JournalEntry::LEDGER_STATUSES)->where('l.account_code', 'like', '156%')->sum(DB::raw('l.debit - l.credit'));
         $mv = (float) DB::table('stock_movements')->where('status', 'active')->sum('amount');
         $diff = round($mv - $gl, 2);
         if (abs($diff) <= IntegrityRuleCatalog::EPS_VND) {

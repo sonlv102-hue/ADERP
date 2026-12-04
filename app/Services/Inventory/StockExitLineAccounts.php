@@ -18,7 +18,7 @@ class StockExitLineAccounts
 {
     public function __construct(private InventoryJournalLines $builder) {}
 
-    /** @return list<array{unresolved: bool, debit: ?string, debit_name: ?string, credit: ?string, credit_name: ?string, partner_type: ?string, partner_required: bool}> */
+    /** @return list<array{unresolved: bool, debit: ?string, debit_name: ?string, credit: ?string, credit_name: ?string, partner_type: ?string, partner_required: bool, partner: ?string}> */
     public function forExit(StockExit $exit): array
     {
         $items = $exit->items->values();
@@ -65,7 +65,21 @@ class StockExitLineAccounts
             'credit_name'      => $p[1] ? trim($p[1] . ' - ' . ($meta[$p[1]]->name ?? '')) : null,
             'partner_type'     => $p[0] ? ($meta[$p[0]]->partner_type ?? null) : null,
             'partner_required' => $p[0] ? (bool) ($meta[$p[0]]->partner_required ?? false) : false,
+            'partner'          => $this->partnerLabel($exit, $items[$k], $p[0] ? ($meta[$p[0]]->partner_type ?? null) : null),
         ], $pairs, array_keys($pairs));
+    }
+
+    /**
+     * Đối tượng hiển thị của dòng = đúng đối tượng ghi vào bút toán: chọn trên dòng, nếu không thì kế thừa khách hàng
+     * ở đầu phiếu khi TK Nợ theo dõi khách hàng (cùng quy tắc LinePartnerRules::resolve lúc dựng bút toán).
+     */
+    private function partnerLabel(StockExit $exit, $item, ?string $debitPartnerType): ?string
+    {
+        if ($item->partner_type && $item->partner_id) {
+            return LinePartnerRules::label($item->partner_type, $item->partner_id);
+        }
+
+        return $debitPartnerType === 'customer' && $exit->customer_id ? LinePartnerRules::label('customer', $exit->customer_id) : null;
     }
 
     /**

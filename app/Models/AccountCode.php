@@ -44,7 +44,7 @@ class AccountCode extends Model
     public function balance(?\Carbon\Carbon $asOf = null): float
     {
         $query = $this->journalLines()
-            ->whereHas('entry', fn ($q) => $q->where('status', 'posted'));
+            ->whereHas('entry', fn ($q) => $q->whereIn('status', JournalEntry::LEDGER_STATUSES));
 
         if ($asOf) {
             $query->whereHas('entry', fn ($q) => $q->where('entry_date', '<=', $asOf));

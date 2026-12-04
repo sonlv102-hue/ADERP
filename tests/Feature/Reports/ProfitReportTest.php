@@ -186,11 +186,17 @@ class ProfitReportTest extends TestCase
         $this->actingAsAdmin();
         $jeId = $this->makeJe('2026-06-15', '632', '156', 6_000_000);
 
+        \Carbon\Carbon::setTestNow('2026-07-10'); // đảo ở tháng sau, cùng năm
         app(AccountingService::class)->reverse(JournalEntry::find($jeId));
+        \Carbon\Carbon::setTestNow();
 
-        // Bút toán gốc chuyển status 'reversed' (bị loại khỏi filter 'posted'),
-        // bút toán đảo được post vào ngày hiện tại (now()) — ngoài kỳ tháng 6.
+        // Bút toán gốc ('reversed') vẫn tính ở kỳ của nó (tháng 6 không bị sửa hồi tố);
+        // bút toán đảo ghi ở ngày đảo → cả năm triệt tiêu.
         $this->get(route('reports.profit', ['period_type' => 'month', 'year' => 2026, 'month' => 6]))
+            ->assertInertia(fn ($p) => $p->where('summary.cogs', 6_000_000));
+        $this->get(route('reports.profit', ['period_type' => 'month', 'year' => 2026, 'month' => 7]))
+            ->assertInertia(fn ($p) => $p->where('summary.cogs', -6_000_000));
+        $this->get(route('reports.profit', ['period_type' => 'year', 'year' => 2026]))
             ->assertInertia(fn ($p) => $p->where('summary.cogs', 0));
     }
 

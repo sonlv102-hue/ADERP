@@ -56,6 +56,11 @@ class InvoiceService
         if (!in_array($invoice->status, [InvoiceStatus::Sent, InvoiceStatus::Overdue])) {
             throw new \RuntimeException('Chỉ có thể đánh dấu thanh toán cho hóa đơn đã gửi hoặc quá hạn.');
         }
+        // "Đã thanh toán" phải có căn cứ: tiền thu + ứng trước đã đối trừ ≥ tổng hóa đơn
+        $due = $invoice->amountDue();
+        if ($due >= 1) {
+            throw new \RuntimeException('Hóa đơn còn phải thu ' . number_format($due, 0, ',', '.') . 'đ — ghi nhận thanh toán hoặc đối trừ ứng trước trước khi đánh dấu đã thanh toán.');
+        }
         $invoice->update(['status' => InvoiceStatus::Paid]);
     }
 

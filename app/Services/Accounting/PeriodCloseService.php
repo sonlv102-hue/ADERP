@@ -305,7 +305,7 @@ class PeriodCloseService
         // Kiểm tra GL cân
         $glTotals = DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.fiscal_period', $period)
             ->selectRaw('COALESCE(SUM(jl.debit),0) as total_debit, COALESCE(SUM(jl.credit),0) as total_credit')
             ->first();
@@ -350,7 +350,7 @@ class PeriodCloseService
         $parentEntryCount = DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
             ->join('account_codes as ac', 'ac.code', '=', 'jl.account_code')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.fiscal_period', $period)
             ->where('ac.is_detail', false)
             ->where(fn ($q) => $q->whereNull('je.source_type')->orWhere('je.source_type', '!=', 'period_close'))
@@ -363,7 +363,7 @@ class PeriodCloseService
         // TK 641 (TT133 không dùng)
         $tk641Count = DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.fiscal_period', $period)
             ->where('jl.account_code', 'like', '641%')
             ->count();
@@ -375,7 +375,7 @@ class PeriodCloseService
         // TK 521 — TT133 không dùng TK giảm trừ doanh thu riêng
         $tk521Count = DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.fiscal_period', $period)
             ->where('jl.account_code', 'like', '521%')
             ->count();
@@ -586,7 +586,7 @@ class PeriodCloseService
         // Số dư 4212 tích luỹ đến 31/12/year (credit - debit)
         $balance = (float) DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.entry_date', '<=', "{$year}-12-31")
             ->where('jl.account_code', $retainedNow)
             ->selectRaw('COALESCE(SUM(jl.credit) - SUM(jl.debit), 0) as net')
@@ -763,10 +763,11 @@ class PeriodCloseService
         $rows = DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
             ->join('account_codes as ac', 'ac.code', '=', 'jl.account_code')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.fiscal_period', $period)
             ->whereIn('ac.type', ['revenue', 'expense'])
             ->where('ac.is_detail', true)
+            ->whereNull('je.period_close_batch_id') // bút toán đảo kết chuyển không mang source_type nhưng có batch id
             ->where(function ($q) {
                 $q->whereNull('je.source_type')
                   ->orWhereNotIn('je.source_type', ['period_close', 'year_open']);
@@ -801,7 +802,7 @@ class PeriodCloseService
     {
         $row = DB::table('journal_entry_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', \App\Models\JournalEntry::LEDGER_STATUSES)
             ->where('je.fiscal_period', $period)
             ->where('jl.account_code', $code)
             ->selectRaw('COALESCE(SUM(jl.debit), 0) as total_debit, COALESCE(SUM(jl.credit), 0) as total_credit')
