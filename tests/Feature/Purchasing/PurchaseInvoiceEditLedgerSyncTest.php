@@ -105,6 +105,7 @@ class PurchaseInvoiceEditLedgerSyncTest extends ManualInventoryTestCase
     {
         [$invoice, $project, $items] = $this->projectInvoice();
         $itemId = $invoice->items()->value('id');
+        $items[0]['id'] = $itemId; // form gửi kèm ID dòng → cập nhật đúng dòng
 
         $this->edit($invoice, 100000, ['project_id' => $project->id, 'items' => $items, 'notes' => 'Chỉ ghi chú'])->assertSessionMissing('error');
 
@@ -116,6 +117,7 @@ class PurchaseInvoiceEditLedgerSyncTest extends ManualInventoryTestCase
     {
         [$invoice, $project, $items] = $this->projectInvoice();
         $itemId = $invoice->items()->value('id');
+        $items[0]['id'] = $itemId;
         $items[0]['amount'] = 150000;
 
         $this->edit($invoice, 150000, ['project_id' => $project->id, 'items' => $items])->assertSessionMissing('error');

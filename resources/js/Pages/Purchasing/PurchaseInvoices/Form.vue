@@ -211,9 +211,8 @@
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">Tổng cộng <span class="text-red-500">*</span></label>
             <input v-model.number="form.total" type="number" min="0" step="any"
-              :readonly="hasItems"
-              :class="hasItems ? 'bg-gray-50 cursor-not-allowed font-bold' : 'font-bold'"
-              class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500" />
+              readonly title="Tự tính = Tiền hàng + Thuế VAT"
+              class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 cursor-not-allowed font-bold focus:outline-none focus:ring-2 focus:ring-primary-500" />
             <p v-if="form.errors.total" class="text-red-500 text-xs mt-1">{{ form.errors.total }}</p>
           </div>
         </div>
@@ -302,6 +301,7 @@ const form = useForm({
   expense_account_code: props.invoice?.expense_account_code ?? '',
   invoice_type:         props.invoice?.invoice_type      ?? '',
   items: (props.invoice?.items ?? []).map(it => ({
+    id:                  it.id                  ?? null, // backend cập nhật đúng dòng theo ID, không theo vị trí
     description:         it.description         ?? '',
     account_code:        it.account_code        ?? '',
     credit_account_code: it.credit_account_code ?? '',

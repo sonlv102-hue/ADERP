@@ -213,9 +213,11 @@ class PurchaseInvoiceService
         if (! in_array($invoice->status, [PurchaseInvoiceStatus::Valid, PurchaseInvoiceStatus::PartialPaid, PurchaseInvoiceStatus::Paid], true)) {
             return; // chưa hợp lệ → chưa có bút toán hóa đơn
         }
-        $backed = fn (?PurchaseInvoiceType $t) => $t && ($t->isInventoryBacked() || $t->isFixedAssetBacked());
+        // Hàng hóa nhận diện theo isGoodsPurchase() (cả hóa đơn cũ chưa có loại: theo PO/phiếu nhập kho) — trước VÀ sau khi sửa,
+        // để không vượt chặn bằng cách đổi sang loại dịch vụ
+        $backed = fn (PurchaseInvoice $i) => $this->isGoodsPurchase($i) || ($i->invoice_type?->isFixedAssetBacked() ?? false);
         $oldType = $before ? $before->invoice_type : $invoice->invoice_type;
-        if ($backed($oldType) || $backed($invoice->invoice_type)) {
+        if ($backed($before ?? $invoice) || $backed($invoice)) {
             // Hàng hóa/TSCĐ: công nợ NCC ghi theo phiếu nhập kho / ghi tăng TSCĐ, không theo hóa đơn → không tự đồng bộ được
             $money = fn (PurchaseInvoice $i) => [(int) round((float) $i->subtotal), (int) round((float) $i->tax_amount), (int) round((float) $i->total)];
             if ($oldType !== $invoice->invoice_type || ($before && $money($before) !== $money($invoice))) {

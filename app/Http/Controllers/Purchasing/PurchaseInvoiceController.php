@@ -132,6 +132,7 @@ class PurchaseInvoiceController extends Controller
             'subcontract_acceptance_id' => ['nullable', 'exists:project_subcontract_acceptances,id'],
             'cost_group'                => ['nullable', 'in:subcontractor,labor,equipment,transport,other'],
             'items'                             => ['nullable', 'array'],
+            'items.*.id'                        => ['nullable', 'integer'],
             'items.*.description'               => ['nullable', 'string', 'max:255'],
             'items.*.account_code'              => ['required_with:items', 'string', 'max:20', 'exists:account_codes,code'],
             'items.*.credit_account_code'       => ['nullable', 'string', 'max:20', 'exists:account_codes,code'],
@@ -142,6 +143,7 @@ class PurchaseInvoiceController extends Controller
         ]);
 
         $this->validateItemProjectLinks($data['items'] ?? []);
+        $data = $this->normalizeAmounts($data);
 
         if (!empty($data['subcontract_id']) && !empty($data['invoice_number'])) {
             $duplicateAcceptance = \App\Models\ProjectSubcontractAcceptance::where('subcontract_id', $data['subcontract_id'])
@@ -402,6 +404,7 @@ class PurchaseInvoiceController extends Controller
             'expense_account_code' => ['nullable', 'string', 'max:20'],
             'invoice_type'         => ['nullable', 'string', 'in:' . implode(',', array_column(PurchaseInvoiceType::cases(), 'value'))],
             'items'                             => ['nullable', 'array'],
+            'items.*.id'                        => ['nullable', 'integer'],
             'items.*.description'               => ['nullable', 'string', 'max:255'],
             'items.*.account_code'              => ['required_with:items', 'string', 'max:20', 'exists:account_codes,code'],
             'items.*.credit_account_code'       => ['nullable', 'string', 'max:20', 'exists:account_codes,code'],
@@ -412,6 +415,7 @@ class PurchaseInvoiceController extends Controller
         ]);
 
         $this->validateItemProjectLinks($data['items'] ?? []);
+        $data = $this->normalizeAmounts($data);
 
         try {
             DB::transaction(function () use ($purchaseInvoice, $data) {
@@ -551,18 +555,23 @@ class PurchaseInvoiceController extends Controller
      */
     private function journalFingerprint(PurchaseInvoice $invoice): string
     {
-        $items = $invoice->items()->orderBy('sort_order')->get(['account_code', 'credit_account_code', 'project_id', 'amount', 'tax_amount'])
-            ->map(fn ($i) => [$i->account_code, $i->credit_account_code, $i->project_id, (int) round((float) $i->amount), (int) round((float) $i->tax_amount)])->all();
+        $items = $invoice->items()->orderBy('sort_order')->get(['id', 'account_code', 'credit_account_code', 'project_id', 'amount', 'tax_amount'])
+            ->map(fn ($i) => [$i->id, $i->account_code, $i->credit_account_code, $i->project_id, (int) round((float) $i->amount), (int) round((float) $i->tax_amount)])->all();
 
         return json_encode([(int) round((float) $invoice->subtotal), (int) round((float) $invoice->tax_amount), (int) round((float) $invoice->total),
             $invoice->expense_account_code, $invoice->invoice_type?->value, $invoice->project_id,
             $invoice->invoice_date?->format('Y-m-d'), $items]);
     }
 
-    /** Cập nhật dòng theo vị trí, giữ ID dòng cũ — WIP (source_item_id) và vật tư dự án liên kết không bị trỏ vào dòng đã xóa. */
+    /**
+     * Đồng bộ dòng theo ID (không theo vị trí): dòng có id → cập nhật đúng dòng đó (phải thuộc hóa đơn này),
+     * dòng không id → tạo mới, dòng cũ không còn gửi lên → xóa. Dòng đang liên kết vật tư dự án → chặn xóa,
+     * không để liên kết âm thầm trỏ sang dòng khác.
+     */
     private function syncItems(PurchaseInvoice $invoice, array $items): void
     {
-        $existing = $invoice->items()->orderBy('sort_order')->orderBy('id')->get()->values();
+        $existing = $invoice->items()->get()->keyBy('id');
+        $keptIds = [];
 
         foreach (array_values($items) as $index => $item) {
             $attrs = [
@@ -575,10 +584,57 @@ class PurchaseInvoiceController extends Controller
                 'tax_amount'          => $item['tax_amount'] ?? 0,
                 'sort_order'          => $index,
             ];
-            isset($existing[$index]) ? $existing[$index]->update($attrs) : $invoice->items()->create($attrs);
+            $id = isset($item['id']) ? (int) $item['id'] : null;
+            if ($id === null) {
+                $invoice->items()->create($attrs);
+                continue;
+            }
+            if (! $existing->has($id) || in_array($id, $keptIds, true)) {
+                throw ValidationException::withMessages(["items.{$index}.id" => 'Dòng chi tiết không thuộc hóa đơn này hoặc bị gửi trùng. Tải lại trang rồi sửa lại.']);
+            }
+            $existing[$id]->update($attrs);
+            $keptIds[] = $id;
         }
 
-        $invoice->items()->whereKey($existing->slice(count($items))->pluck('id'))->delete();
+        $removedIds = $existing->keys()->diff($keptIds)->values();
+        if ($removedIds->isEmpty()) {
+            return;
+        }
+        $linked = \App\Models\ProjectDirectMaterial::whereIn('purchase_invoice_item_id', $removedIds)
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))->first();
+        if ($linked) {
+            $line = $existing[$linked->purchase_invoice_item_id];
+            throw ValidationException::withMessages(['items' => "Dòng \"" . ($line->description ?: "#{$line->id}") . "\" đang liên kết vật tư dự án \"{$linked->product_name}\" — hủy hoặc bỏ liên kết vật tư trước khi xóa dòng này."]);
+        }
+        $invoice->items()->whereKey($removedIds)->delete();
+    }
+
+    /**
+     * Số tiền hóa đơn phải khớp số bút toán sẽ ghi (bút toán làm tròn từng khoản về đồng):
+     * - Có dòng chi tiết: tiền hàng/VAT = tổng các dòng; Tổng = tiền hàng + VAT.
+     * - Nhập tổng tiền: Tổng = tiền hàng + VAT.
+     * Lệch quá 1đ → từ chối; lệch do làm tròn (≤ 1đ) → chuẩn hóa theo số bút toán.
+     */
+    private function normalizeAmounts(array $data): array
+    {
+        $items = $data['items'] ?? [];
+        $subtotal = (int) round((float) $data['subtotal']);
+        $tax      = (int) round((float) $data['tax_amount']);
+        if (! empty($items)) {
+            $lineSubtotal = array_sum(array_map(fn ($i) => (int) round((float) ($i['amount'] ?? 0)), $items));
+            $lineTax      = array_sum(array_map(fn ($i) => (int) round((float) ($i['tax_amount'] ?? 0)), $items));
+            if (abs($subtotal - $lineSubtotal) > 1 || abs($tax - $lineTax) > 1) {
+                throw ValidationException::withMessages(['subtotal' => 'Tiền hàng/thuế VAT không khớp tổng các dòng chi tiết ('
+                    . number_format($lineSubtotal, 0, ',', '.') . ' / ' . number_format($lineTax, 0, ',', '.') . ').']);
+            }
+            [$subtotal, $tax] = [$lineSubtotal, $lineTax];
+        }
+        if (abs((float) $data['total'] - ($subtotal + $tax)) > 1) {
+            throw ValidationException::withMessages(['total' => 'Tổng cộng phải bằng tiền hàng + thuế VAT ('
+                . number_format($subtotal + $tax, 0, ',', '.') . ').']);
+        }
+
+        return array_merge($data, ['subtotal' => $subtotal, 'tax_amount' => $tax, 'total' => $subtotal + $tax]);
     }
 
     private function projectList(): array
