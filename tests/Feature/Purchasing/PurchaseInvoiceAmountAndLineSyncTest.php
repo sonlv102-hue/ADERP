@@ -197,4 +197,56 @@ class PurchaseInvoiceAmountAndLineSyncTest extends ManualInventoryTestCase
             ->assertSessionHasErrors('items.1.id');
         $this->assertSame('Material A', $a->fresh()->description);
     }
+
+    // ── Rà soát c31c3cb: dòng liên kết vật tư không được đổi dự án / rời TK 154 ──
+
+    public function test_linked_line_cannot_change_project_or_leave_154_but_unlinked_line_can(): void
+    {
+        [$invoice, $project, $a, $b, $material] = $this->projectInvoiceWithMaterial();
+        $other = Project::create(['code' => 'AL-DB', 'name' => 'DB', 'customer_id' => $project->customer_id, 'status' => 'in_progress', 'created_by' => auth()->id()]);
+        $base = ['project_id' => $project->id];
+
+        $this->edit($invoice, $base + ['items' => [array_merge($this->payload($a), ['project_id' => $other->id]), $this->payload($b)]])
+            ->assertSessionHasErrors('items.0.project_id');
+        $this->edit($invoice, $base + ['items' => [array_merge($this->payload($a), ['account_code' => '6422', 'project_id' => null]), $this->payload($b)]])
+            ->assertSessionHasErrors('items.0.project_id');
+        $this->edit($invoice, $base + ['items' => [array_merge($this->payload($a), ['account_code' => '6422']), $this->payload($b)]])
+            ->assertSessionHasErrors('items.0.account_code');
+
+        $this->assertSame($project->id, $a->fresh()->project_id);
+        $this->assertSame('154', $a->fresh()->account_code);
+        $this->assertSame($project->id, $material->fresh()->project_id);
+        $wipOf = fn ($line) => ProjectWipEntry::where('source_item_id', $line->id)->where('status', 'active')->value('project_id');
+        $this->assertSame($project->id, $wipOf($a));
+
+        // Dòng B không liên kết → vẫn được đổi dự án, WIP đi theo
+        $this->edit($invoice, $base + ['items' => [$this->payload($a), array_merge($this->payload($b), ['project_id' => $other->id])]])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($other->id, $b->fresh()->project_id);
+        $this->assertSame($other->id, $wipOf($b->fresh()));
+        $this->assertSame($project->id, $wipOf($a));
+    }
+
+    public function test_fractional_line_amounts_use_per_line_rounding(): void
+    {
+        $invoice = $this->invoice();
+        $lines = array_fill(0, 4, ['description' => 'x', 'account_code' => '6422', 'credit_account_code' => '3312', 'amount' => 100.4, 'tax_amount' => 0]);
+
+        // Form đã sửa: làm tròn từng dòng rồi cộng = 400 → lưu được, bút toán 400
+        $this->edit($invoice, ['subtotal' => 400, 'total' => 400, 'items' => $lines])->assertSessionHasNoErrors();
+        $this->assertEquals(400, $invoice->fresh()->total);
+
+        // Tab đang mở form cũ (cộng số lẻ rồi làm tròn = 402) → vẫn lưu được, nhưng lưu 400 = tổng làm tròn từng dòng
+        $this->edit($invoice, ['subtotal' => 402, 'total' => 402, 'items' => $lines])->assertSessionHasNoErrors();
+        $this->assertEquals([400, 400], [(float) $invoice->fresh()->subtotal, (float) $invoice->fresh()->total]);
+
+        // Hóa đơn đã hợp lệ: bút toán ghi lại đúng 400, không phải 402
+        app(PurchaseInvoiceService::class)->transition($invoice->fresh(), PurchaseInvoiceStatus::Valid);
+        $this->edit($invoice->fresh(), ['subtotal' => 402, 'total' => 402, 'items' => $lines])->assertSessionHasNoErrors();
+        $this->assertEquals(400, $this->journalCredit($invoice));
+
+        // Lệch thật (không khớp cách tính nào) → vẫn từ chối
+        $this->edit($invoice, ['subtotal' => 410, 'total' => 410, 'items' => $lines])->assertSessionHasErrors('subtotal');
+        $this->edit($invoice, ['subtotal' => 400, 'total' => 410, 'items' => $lines])->assertSessionHasErrors('total');
+    }
 }

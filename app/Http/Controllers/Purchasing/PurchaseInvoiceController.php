@@ -592,6 +592,7 @@ class PurchaseInvoiceController extends Controller
             if (! $existing->has($id) || in_array($id, $keptIds, true)) {
                 throw ValidationException::withMessages(["items.{$index}.id" => 'Dòng chi tiết không thuộc hóa đơn này hoặc bị gửi trùng. Tải lại trang rồi sửa lại.']);
             }
+            $this->guardLinkedLineDimensions($existing[$id], $attrs, $index);
             $existing[$id]->update($attrs);
             $keptIds[] = $id;
         }
@@ -610,6 +611,25 @@ class PurchaseInvoiceController extends Controller
     }
 
     /**
+     * Dòng đang liên kết vật tư dự án (chưa hủy): không cho đổi dự án hoặc đổi TK Nợ ra khỏi 154 —
+     * nếu không, bút toán/WIP chuyển đi còn vật tư vẫn nằm ở dự án cũ.
+     */
+    private function guardLinkedLineDimensions(\App\Models\PurchaseInvoiceItem $line, array $attrs, int $index): void
+    {
+        $projectChanged = (int) ($line->project_id ?? 0) !== (int) ($attrs['project_id'] ?? 0);
+        $leaves154 = str_starts_with((string) $line->account_code, '154') && ! str_starts_with((string) $attrs['account_code'], '154');
+        if (! $projectChanged && ! $leaves154) {
+            return;
+        }
+        $linked = \App\Models\ProjectDirectMaterial::where('purchase_invoice_item_id', $line->id)
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))->first();
+        if ($linked) {
+            $field = $projectChanged ? "items.{$index}.project_id" : "items.{$index}.account_code";
+            throw ValidationException::withMessages([$field => "Dòng \"" . ($line->description ?: "#{$line->id}") . "\" đang liên kết vật tư dự án \"{$linked->product_name}\" — hủy hoặc bỏ liên kết vật tư trước khi đổi dự án/TK của dòng này."]);
+        }
+    }
+
+    /**
      * Số tiền hóa đơn phải khớp số bút toán sẽ ghi (bút toán làm tròn từng khoản về đồng):
      * - Có dòng chi tiết: tiền hàng/VAT = tổng các dòng; Tổng = tiền hàng + VAT.
      * - Nhập tổng tiền: Tổng = tiền hàng + VAT.
@@ -623,11 +643,21 @@ class PurchaseInvoiceController extends Controller
         if (! empty($items)) {
             $lineSubtotal = array_sum(array_map(fn ($i) => (int) round((float) ($i['amount'] ?? 0)), $items));
             $lineTax      = array_sum(array_map(fn ($i) => (int) round((float) ($i['tax_amount'] ?? 0)), $items));
-            if (abs($subtotal - $lineSubtotal) > 1 || abs($tax - $lineTax) > 1) {
+            $rawSubtotal  = array_sum(array_map(fn ($i) => (float) ($i['amount'] ?? 0), $items));
+            $rawTax       = array_sum(array_map(fn ($i) => (float) ($i['tax_amount'] ?? 0), $items));
+            // Chấp nhận cả cách tính cũ của form (cộng số lẻ rồi mới làm tròn) để tab đang mở không bị kẹt,
+            // nhưng luôn LƯU theo số làm tròn từng dòng = số bút toán ghi sổ.
+            $near = fn ($sent, $perLine, $raw) => abs($sent - $perLine) <= 1 || abs($sent - round($raw)) <= 1;
+            if (! $near($subtotal, $lineSubtotal, $rawSubtotal) || ! $near($tax, $lineTax, $rawTax)) {
                 throw ValidationException::withMessages(['subtotal' => 'Tiền hàng/thuế VAT không khớp tổng các dòng chi tiết ('
                     . number_format($lineSubtotal, 0, ',', '.') . ' / ' . number_format($lineTax, 0, ',', '.') . ').']);
             }
-            [$subtotal, $tax] = [$lineSubtotal, $lineTax];
+            if (! $near((float) $data['total'], $lineSubtotal + $lineTax, $rawSubtotal + $rawTax)) {
+                throw ValidationException::withMessages(['total' => 'Tổng cộng phải bằng tiền hàng + thuế VAT ('
+                    . number_format($lineSubtotal + $lineTax, 0, ',', '.') . ').']);
+            }
+
+            return array_merge($data, ['subtotal' => $lineSubtotal, 'tax_amount' => $lineTax, 'total' => $lineSubtotal + $lineTax]);
         }
         if (abs((float) $data['total'] - ($subtotal + $tax)) > 1) {
             throw ValidationException::withMessages(['total' => 'Tổng cộng phải bằng tiền hàng + thuế VAT ('

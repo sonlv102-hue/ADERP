@@ -383,11 +383,12 @@ function onTypeChange() {
 
 const hasItems = computed(() => form.items.length > 0);
 
+// Làm tròn từng dòng rồi mới cộng — khớp cách máy chủ kiểm tra và bút toán ghi sổ
 const itemsSubtotal = computed(() =>
-  form.items.reduce((s, it) => s + (Number(it.amount) || 0), 0)
+  form.items.reduce((s, it) => s + Math.round(Number(it.amount) || 0), 0)
 );
 const itemsTax = computed(() =>
-  form.items.reduce((s, it) => s + (Number(it.tax_amount) || 0), 0)
+  form.items.reduce((s, it) => s + Math.round(Number(it.tax_amount) || 0), 0)
 );
 
 function formatVnd(val) {
